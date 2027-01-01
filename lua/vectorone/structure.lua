@@ -293,6 +293,22 @@ local doorEdge = {
     { 72.55, 18.3, 0, 1 },
 }
 local travel = 54
+-- The hatch lifts off its seal before the bogies move. The inner release
+-- handle projects 2.91 units inward. Allow room for the aft jet fairing.
+local standOff = 4.1
+local rollerRows = {
+    { z = 10.55, angle = 12.3, edge = 14.7 },
+    { z = 75.0, angle = 16.3, edge = 70.55 },
+}
+local function hatchEase(t)
+    t = math.Clamp(t, 0, 1)
+    return t * t * (3 - 2 * t)
+end
+local function hatchMotion(open)
+    local lift = hatchEase(open / 0.26) * standOff
+    local yaw = hatchEase((open - 0.26) / 0.74) * travel
+    return yaw, radial(math.rad(90 + yaw)) * lift
+end
 -- Both roller pairs travel on continuous rails beyond the door aperture.
 local function rails(emit)
     for _, z in ipairs({ 10.55, 75.0 }) do
@@ -324,6 +340,45 @@ local function outline(rows, offset)
     end
     return line
 end
+-- Project the curved inner rim once from the pilot's eye. Angular
+-- coordinates are fixed in the cabin, even while the craft pitches.
+local glass = outline(glassEdge, -3.16)
+local rim = {}
+local function rimPoint(row, fraction)
+    local p = skin(row[2] * fraction, row[1], -0.85) - C.eye
+    rim[#rim + 1] = { side = p.y / p.x, height = p.z / p.x }
+end
+for i = 0, 36 do
+    rimPoint(glass[1], i / 18 - 1)
+end
+for i = 2, #glass - 1 do
+    rimPoint(glass[i], 1)
+end
+for i = 0, 36 do
+    rimPoint(glass[#glass], 1 - i / 18)
+end
+for i = #glass - 1, 2, -1 do
+    rimPoint(glass[i], -1)
+end
+
+function C.throughGlass(ray)
+    if ray.x <= 0 then
+        return false
+    end
+    local x, y = ray.y / ray.x, ray.z / ray.x
+    local inside, prev = false, rim[#rim]
+    for _, pt in ipairs(rim) do
+        if (pt.height > y) ~= (prev.height > y) then
+            local t = (y - prev.height) / (pt.height - prev.height)
+            if x < Lerp(t, prev.side, pt.side) then
+                inside = not inside
+            end
+        end
+        prev = pt
+    end
+    return inside
+end
+
 local function surfaceBand(emit, rows, segments, angles, offset, color)
     grid(emit, rows, segments, function(row, u)
         local a, z = angles(row, u), row[1]
@@ -421,7 +476,6 @@ local function cabin(emit)
             lining,
         },
     }, 18)
-    local glass = outline(glassEdge, -3.16)
     windows = {}
     grid(
         function(a, b, c, d)
@@ -502,31 +556,35 @@ local function fastener(emit, p, normal, r)
 end
 local function door(emit)
     inset(emit, pi / 2 - 0.267, 48.15, 1.14, 0.42, 0.12, { { 0, 0.29, amber }, { 0.43, 0.34, amber } })
-    for _, entry in ipairs({ { 11.55, 12.3 }, { 73.92, 16.3 } }) do
-        local z = entry[1]
+    -- The four lugs are part of the rigid hatch. Their inner ends ride
+    -- on short sliding pins attached to the top and bottom rails.
+    for _, row in ipairs(rollerRows) do
         for _, sign in ipairs({ -1, 1 }) do
-            local a = math.rad(90 + sign * entry[2])
-            inset(
+            local a = math.rad(90 + sign * row.angle)
+            local z = row.z
+            grid(
                 emit,
-                a,
-                z,
-                2.52,
-                1.69,
-                0.55,
-                { { 0, 0.34, graphite }, { 0.27, 1.17, steel }, { 1.72, 1.21, graphite } }
+                {
+                    { -1.18, 0.12, graphite },
+                    { -1.18, 0.57, steel },
+                    { -0.88, 0.67, graphite },
+                    { 0.88, 0.67, graphite },
+                    { 1.18, 0.57, steel },
+                    { 1.18, 0.12, graphite },
+                },
+                1,
+                function(layer, u)
+                    local h = Lerp(u, z, row.edge)
+                    return skin(a + layer[1] / shellRadius(h), h, layer[2]), layer[3]
+                end
             )
-            fastener(emit, skin(a, z, 1.28), radial(a), 0.92)
+            inset(emit, a, z, 2.1, 1.29, 0.53, {
+                { 0, 0.75, graphite },
+                { 0.28, 1.34, steel },
+                { 1.32, 1.38, graphite },
+            })
+            fastener(emit, skin(a, z, 1.41), radial(a), 0.83)
         end
-    end
-    for _, z in ipairs({ 11.5, 73.96 }) do
-        grid(
-            emit,
-            { { -1.62, steel }, { -1.19, graphite }, { 1.19, graphite }, { 1.62, steel } },
-            8,
-            function(row, u)
-                return skin(pi / 2 + (u - 0.5) * 0.093, z + row[1], 0.84), row[2]
-            end
-        )
     end
     -- The interior latch moves with the curved panel.
     local latch = pi / 2 - 0.229
@@ -556,13 +614,13 @@ local function door(emit)
     surfaceBand(emit, rows, 18, function(row, u)
         return pi / 2 + row[2] * (2 * u - 1)
     end, 0.06)
-    frame(
-        emit,
-        pi / 2,
-        doorEdge,
-        { { -0.72, -1.69, gasket }, { -0.74, 0.38, graphite }, { -1.42, 0.43, steel }, { -1.58, 0.12, ivory } },
-        18
-    )
+    frame(emit, pi / 2, doorEdge, {
+        { -1.52, -1.63, lining },
+        { -0.90, -1.64, gasket },
+        { -0.90, 0.38, graphite },
+        { -1.36, 0.43, steel },
+        { -1.52, 0.06, ivory },
+    }, 18)
     inset(emit, pi / 2 - 0.267, 41.3, 1.68, 5.55, 0.38, {
         { 0, 0.16, ivory },
         { 0.23, 0.3, steel },
@@ -826,7 +884,7 @@ local function hatch(b, dt)
         and q:Length() < 145
         and q.y > math.abs(q.x) * 0.6
         and not b:GetNWBool("v1_test")
-    b.v1open = math.Approach(b.v1open or 0, board and 1 or 0, dt * 1.75)
+    b.v1open = math.Approach(b.v1open or 0, board and 1 or 0, dt / 0.74)
 end
 local function glazing(b)
     if #windows == 0 or C.seated() == b then
@@ -1281,14 +1339,17 @@ local function paint(b)
     pose(b, dt)
     render.SetMaterial(paintMat)
     component(b, shell, vector_origin, angle_zero)
-    local slide = b.v1open ^ 2 * (3 - 2 * b.v1open)
-    component(
-        b,
-        doorPanel,
-        vector_origin,
-        Angle(0, slide * travel, 0),
-        vec(1 + slide * 0.044, 1 + slide * 0.044, 1)
-    )
+    local yaw, lift = hatchMotion(b.v1open)
+    component(b, doorPanel, lift, Angle(0, yaw, 0))
+    if b.v1open > 0 then
+        for _, row in ipairs(rollerRows) do
+            for _, sign in ipairs({ -1, 1 }) do
+                local a = math.rad(90 + yaw + sign * row.angle)
+                local base = skin(a, row.z, 0.33)
+                rod(b, parts.shaft, base, skin(a, row.z, 1.05) + lift, 0.77)
+            end
+        end
+    end
     component(b, cabinTrim, vector_origin, angle_zero)
     component(b, seatMesh, vector_origin, angle_zero)
     interior(b, parts)

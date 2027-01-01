@@ -681,27 +681,43 @@ local function countdown(b)
     local count = clamp(b:GetNWInt("v1_count", 3), 0, 3)
     label("LIFTOFF IN", 504, 63, 1, ice)
     text(fmt("T−00:%02d", count), 124, 504, 188, white, 1)
-    local function check(x, ok, title, wait)
-        local y = 344
-        local c = ok and blue or orange
-        circ(x, y, 15, c, 2)
-        if ok then
-            stroke(x - 7, y, x - 2, y + 5, 3, c)
-            stroke(x - 2, y + 5, x + 8, y - 6, 3, c)
-        else
-            dot(x, y, 4, c)
+    -- Sequence the indications on the server countdown. A missing or
+    -- late condition holds the following checks, even on a restart.
+    local remaining = b:GetNWFloat("v1_time", 3)
+    if math.ceil(remaining) ~= count then
+        remaining = count
+    end
+    local elapsed = 3 - remaining
+    local previous = true
+    local function check(i, ready, title, active, pending)
+        local due = elapsed >= 0.55 + (i - 1) * 0.90
+        local done = previous and due and ready
+        local waiting = previous and not done
+        local color = done and blue or waiting and (due and orange or ice) or dim
+        local status = done and title or waiting and active or pending
+        local center = C.w / 2 + (i - 2) * (C.w - 88) / 3
+        local x, y = center - (width(status, 27) + 15) / 2, 344
+        circ(x, y, 15, color, 2)
+        if done then
+            stroke(x - 7, y, x - 2, y + 5, 3, color)
+            stroke(x - 2, y + 5, x + 8, y - 6, 3, color)
+        elseif waiting then
+            dot(x, y, 4, color)
         end
-        text(ok and title or wait, 27, x + 30, y, ok and white or orange)
+        text(status, 27, x + 30, y, done and white or waiting and color or muted)
+        previous = done
     end
     box(44, 287, 920, 1, hair)
-    check(55, (b.v1open or 0) < 0.01, "Hatch sealed", "Sealing hatch")
+    check(1, (b.v1open or 0) < 0.01, "Hatch sealed", "Sealing hatch", "Hatch")
     check(
-        361,
+        2,
         b:GetNWBool("v1_chosen") and b:GetNWString("v1_chart", "") ~= "",
         "Guidance locked",
-        "Acquiring route"
+        "Acquiring route",
+        "Guidance"
     )
-    check(680, b:GetNWInt("v1_jets") == 8 and b:GetNWBool("v1_down"), "Systems ready", "Systems hold")
+    local healthy = b:GetNWInt("v1_jets") == 8 and b:GetNWBool("v1_down")
+    check(3, healthy, "Systems ready", healthy and "Testing systems" or "Systems hold", "Systems")
     footer()
     action("CANCEL", false)
 end
@@ -904,9 +920,65 @@ local function landing(b, goal)
     text(deployed and "DOWN   4 / 4" or "DEPLOYING", 24, 968, 374, deployed and ice or orange, 2)
 end
 
+-- Only mark a site the pilot can see. Check the viewport before entering
+-- 3D2D, where ToScreen would use the display's transform.
+local function blocksView(e)
+    return e ~= LocalPlayer() and not e:GetNWBool("v1_part") and not IsValid(e:GetNWEntity("v1_parent"))
+end
+local function visibleTarget(b)
+    local phase = stage(b)
+    if phase == "READY" or phase == "COUNT" or phase == "FAULT" or not b:GetNWBool("v1_chosen") then
+        return
+    end
+    local goal = b:GetNWVector("v1_goal")
+    local ray = b:WorldToLocal(goal) - C.eye
+    local depth = ray:Dot(C.look:Forward())
+    if depth <= 0 or not C.throughGlass or not C.throughGlass(ray) then
+        return
+    end
+    local viewport = goal:ToScreen()
+    if
+        not viewport.visible
+        or viewport.x < 0
+        or viewport.x >= ScrW()
+        or viewport.y < 0
+        or viewport.y >= ScrH()
+    then
+        return
+    end
+    -- The articulating console is a rendered mesh without a collision hull.
+    local screen = C.screen
+    local normal = screen.plane:Up()
+    local denom = ray:Dot(normal)
+    if math.abs(denom) > 0.001 then
+        local t = (screen.center - C.eye):Dot(normal) / denom
+        if t > 0 and t < 1 then
+            local hit = C.eye + ray * t - screen.center
+            if
+                math.abs(hit:Dot(screen.plane:Forward())) <= C.w * C.units / 2 + 0.38
+                and math.abs(hit:Dot(screen.plane:Right())) <= C.h * C.units / 2 + 0.38
+            then
+                return
+            end
+        end
+    end
+    -- Aim just above the ground so the landing surface does not hide itself.
+    local tr = util.TraceLine({
+        start = b:LocalToWorld(C.eye),
+        endpos = goal + Vector(0, 0, 1),
+        mask = MASK_VISIBLE,
+        filter = blocksView,
+    })
+    if tr.Hit or tr.StartSolid then
+        return
+    end
+    local scale = 35 / 0.039 / depth
+    return 800 + ray:Dot(C.look:Right()) * scale, 450 - ray:Dot(C.look:Up()) * scale, goal
+end
+
 -- Transparent combiner inside the front pane. A dark keyline keeps the
 -- instruments legible across both bright sky and shadowed terrain.
-local function projectGlass(b, hdg)
+local function projectGlass(b, hdg, xTarget, yTarget, target)
     local a, v = b:GetAngles(), b:GetVelocity()
     local key = Color(1, 11, 17, 185)
     local tint = Color(180, 238, 255, 248)
@@ -948,43 +1020,19 @@ local function projectGlass(b, hdg)
     ink("V/S  " .. signed(v.z * 0.0254) .. " m/s", 26, 442, 384, white, 0)
     ink("PITCH  " .. signed(a.p) .. "°", 22, 1158, 384, tint, 2)
     ink("ROLL  " .. signed(a.r) .. "°", 22, 1158, 421, tint, 2)
-    local phase = stage(b)
-    if phase == "READY" or phase == "COUNT" or phase == "FAULT" or not b:GetNWBool("v1_chosen") then
+    if not target then
         return
     end
-    local goal = b:GetNWVector("v1_goal")
-    if phase == "LAND" or phase == "CAPTURE" or phase == "SETTLE" then
-        local u, w, d = offset(b, goal)
-        local k = math.min(6, 63 / math.max(0.01, d))
-        local x, y = 948, 505
-        circ(x, y, 78, key, 4)
-        circ(x, y, 79, tint, 2)
-        circ(x, y, 41, tint)
-        reticle(x, y, 92, 10, tint)
-        dot(x + u * k, y + w * k, 10, key)
-        dot(x + u * k, y + w * k, 7, tint)
-        ink(d > 39.37 and one(d * 0.0254) .. " m" or fmt("%.0f cm", d * 2.54), 28, x, y + 114)
-    else
-        local p = b:WorldToLocal(goal) - C.eye
-        local d = p:Dot(C.look:Forward())
-        local scale = 35 / 0.039 / math.max(1, d)
-        local px = 800 + p:Dot(C.look:Right()) * scale
-        local py = 450 - p:Dot(C.look:Up()) * scale
-        local x = clamp(px, 570, 1030)
-        local y = clamp(py, 205, x < 875 and 469 or 614)
-        if px == x and py == y and d > 0 then
-            for i = 0, 3 do
-                local t = i * math.pi / 2
-                local sx, sy = math.cos(t) * 18, math.sin(t) * 18
-                stroke(x + sx, y + sy, x - sy, y + sx, 5, key)
-                stroke(x + sx, y + sy, x - sy, y + sx, 2.4, tint)
-            end
-        else
-            local a0 = math.atan2(px - x, y - py)
-            arrow(x, y, a0, 1.14, key)
-            arrow(x, y, a0, 0.88, tint)
-        end
-        ink(one((b:GetPos() - goal):Length2D() * 0.0254) .. " m", 25, x, y - 40, ice)
+    local x, y = xTarget, yTarget
+    for i = 0, 3 do
+        local t = i * math.pi / 2
+        local sx, sy = math.cos(t) * 18, math.sin(t) * 18
+        stroke(x + sx, y + sy, x - sy, y + sx, 5, key)
+        stroke(x + sx, y + sy, x - sy, y + sx, 2.4, tint)
+    end
+    -- Keep the range clear of the heading and air data tapes.
+    if x > 570 and x < 1030 and y > 205 then
+        ink(one((b:GetPos() - target):Length2D() * 0.0254) .. " m", 25, x, y - 40, ice)
     end
 end
 local function drawScreen(b, hdg)
@@ -1041,6 +1089,6 @@ hook.Add("PostDrawTranslucentRenderables", "VOne.Panels", function(depth, sky)
         local f = C.look:Forward()
         local a = C.look:Right():AngleEx(-f)
         local origin = C.eye + f * 35 - (a:Forward() * 800 + a:Right() * 450) * 0.039
-        display(b, origin, a, 0.039, projectGlass, b, hdg)
+        display(b, origin, a, 0.039, projectGlass, b, hdg, visibleTarget(b))
     end
 end)

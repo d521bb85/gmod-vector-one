@@ -1,8 +1,25 @@
-# v0.8.0 validation
+# Flight validation
+
+## v0.8.1 cockpit and recovery checks
+
+Four additional uncrewed flights in single-player Sandbox reached **READY**. Offsets refer to the site accepted by the controller, including any diversion. These flights are separate from the v0.8.0 CSV.
+
+| Map | Test | Airborne time | Touchdown speed | Final offset |
+| --- | --- | ---: | ---: | ---: |
+| `gm_bigcity` | Street to rooftop, 75.5 m rise to apex | 9.67 s | 0.17 m/s | 0.4 cm |
+| `gm_construct` | Cancel, restart and inject a sideways impulse near the apex | 10.42 s | 0.17 m/s | 0.5 cm |
+| `gm_construct` | Block the roof in coast, divert by 3.66 m | 10.42 s | 0.17 m/s | 1.0 cm |
+| `gm_construct` | Add downward, lateral and angular velocity while braking | 10.35 s | 0.17 m/s | 1.4 cm |
+
+Two separate failure checks covered a blocked destination during countdown and the loss of a main thruster after liftoff. The former stopped the launch and requested confirmation. The latter triggered **THRUSTER LOST** and zeroed the surviving jets. Wiremod logged an invalid physics object warning during deliberate thruster removal. This test verifies cutoff only.
+
+In-game captures covered the hatch travel, canceled and restarted countdowns, the profile and final alignment. Sight-line probes checked a visible point, a point behind the pilot, a point above the rim, terrain occlusion, the sill, the area below the craft and a return to visibility. The tests used the pilot camera without a seated player.
+
+## v0.8.0 validation
 
 [Recorded flights (CSV)](flights.csv) includes start and target coordinates in Source units, flight statistics in SI units and the final controller state.
 
-## Route tests
+### Route tests
 
 Two uncrewed runs in single-player Sandbox used the in-game controller, Wiremod thrusters, physical landing feet and normal gravity. The first run flew 24 legs. The second flew 19. Each accepted leg went from countdown through liftoff, boost, pitch, coast, flip, braking, capture, landing and settling to **READY**. No sampled server progress value regressed by more than 0.001.
 
@@ -27,7 +44,7 @@ A third run repeated one flight per route on the final controller, including two
 
 Together the three runs recorded **52 landings on eight maps**. The first two runs preceded the final rebound handling and chart rendering changes.
 
-## Recovery checks on gm_construct
+### Recovery checks on gm_construct
 
 | Injected condition | Observed behavior |
 | --- | --- |
@@ -51,6 +68,7 @@ Run `python tools/dev.py check` after [setup](../CONTRIBUTING.md). The offline t
 - Twelve reference arcs, seven vertical climbs and a sweep over five gravities, twelve distances, six elevation changes and eight headings. Of 2,880 inputs, 2,118 produced sampled trajectories and 762 were outside the solver envelope.
 - World limits, stepped sky, low ceilings, water, gear loss, failed assembly, rapid destination changes, stale timers and cancellation ownership.
 - Timeline updates at 20, 30, 60, 144 and 240 FPS, with stale and missing samples, diversions, faults and a second flight.
-- Pointer projection, map controls, button availability, registered font sizes, ten flight states and dismissal of the landing report.
+- Pointer projection, map controls, button availability, registered font sizes, sequential preflight indicators, ten flight states and dismissal of the landing report.
+- Windscreen visibility, obstruction by the console or terrain, reacquisition and independent landing alignment through touchdown.
 
 The game checks cover selected surfaces and disturbances. Newly moving obstacles, custom maps, player models and changed physics settings can produce other outcomes.

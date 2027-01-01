@@ -87,9 +87,11 @@ The collision hull approximates the visible cabin. Moving objects can enter an a
 
 ## Display and effects
 
-The left display rides on a wall-mounted arm. The moving frame, display plane and pointer projection share one transform. The display moves toward the pilot during planning, countdown and review, retracts over 0.64 seconds at liftoff and parks below the window when the seat is empty. The windscreen shows heading, height above ground, ground speed, vertical speed, pitch, roll and destination guidance.
+The left display rides on a wall-mounted arm. The moving frame, display plane and pointer projection share one transform. The display moves toward the pilot during planning, countdown and review, retracts over 0.64 seconds at liftoff and parks below the window when the seat is empty. The windscreen shows heading, height above ground, ground speed, vertical speed, pitch, roll and a destination marker. The marker and its range disappear when the line of sight leaves the glass or viewport, crosses the console or hits an obstruction. The client projects the curved rim from the pilot eye once, then tests the sight line against that outline before tracing the world.
 
-**Launch** starts a three-second countdown with hatch, route and hardware indicators. In flight, a horizontal rail tracks seven events. During final approach a top-down view replaces the profile. The target stays at the center. The ship and its velocity vector move relative to it in cabin axes. The console reports horizontal offset, descent rate, drift and gear deployment.
+**Launch** starts a three-second countdown with three centered indicators. The hatch, route and hardware checks appear in sequence at 0.55, 1.45 and 2.35 seconds. Each waits for the preceding check and its own readiness signal. These indicators follow the server clock. The server independently revalidates the launch.
+
+In flight, a horizontal rail tracks seven events. During final approach a top-down view replaces the profile. The target stays at the center of this view, even when it disappears below the windscreen. The ship and its velocity vector move relative to it in cabin axes. The console reports horizontal offset, descent rate, drift and gear deployment.
 
 ![Top-down alignment, sink rate, drift and four deployed feet during final approach](images/alignment.jpg)
 
@@ -99,7 +101,7 @@ The first qualifying contact lights **Touchdown**. **Landed** replaces the rail 
 
 ![Landed report with the eight recorded values and Next Flight action](images/report.jpg)
 
-The tapered shell, pointed crown, windscreen surround, interior trim and bell interiors use cached meshes. The boarding hatch slides along two curved rails when the pilot approaches from the hatch side. The underlying Nova seat has a 7.5-degree recline. The cushion, tread and camera are fitted to the standard seated animation. Custom player models can have different proportions.
+The tapered shell, pointed crown, windscreen surround, interior trim and bell interiors use cached meshes. The boarding hatch lifts 4.1 units clear of the seal before sliding 54 degrees along two curved rails. Four telescoping links connect the rigid panel to the rails. Closing reverses the motion, including when the pilot changes direction halfway through the 0.74-second cycle. The underlying Nova seat has a 7.5-degree recline. The cushion, tread and camera are fitted to the standard seated animation. Custom player models can have different proportions.
 
 ![Open hatch with sliding guides, seat harness and footwell](images/hatch.jpg)
 

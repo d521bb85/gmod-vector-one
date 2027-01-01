@@ -25,7 +25,7 @@ A single-seat ballistic lander for Garry's Mod. Choose a point on the terrain, c
 
 ![Cockpit view with the flight profile and windscreen instruments](docs/images/cockpit.jpg)
 
-The autopilot flies the entire route. During approach the console switches to a top-down view of the landing error. The target can move if the original spot becomes blocked.
+The autopilot flies the entire route. The windscreen marks the destination only while it is in sight. During approach the console switches to a top-down view of the landing error, including when the site is directly below you. The target can move if the original spot becomes blocked.
 
 For **Site changed**, check the white marker and confirm again. For **Low ceiling**, go outside and use `!v1`. For **No clear arc**, try a closer point or another direction. The planner needs room for one continuous arc. A hardware fault can cut power.
 

@@ -7,7 +7,7 @@ read_globals = {
     "CreateMaterial", "CurTime", "draw", "engine", "ents", "ErrorNoHalt", "EyePos", "FCVAR_ARCHIVE",
     "file", "FrameTime", "g_SpawnMenu", "game", "GetRenderTarget", "gui", "hook", "include",
     "IN_USE", "input", "IsValid", "KEY_LALT", "Lerp", "LerpVector", "list", "LocalPlayer",
-    "MASK_SOLID", "MASK_SOLID_BRUSHONLY", "MAT_DIRT", "MAT_GRASS", "Material", "MATERIAL_TRIANGLES",
+    "MASK_SOLID", "MASK_SOLID_BRUSHONLY", "MASK_VISIBLE", "MAT_DIRT", "MAT_GRASS", "Material", "MATERIAL_TRIANGLES",
     "math.AngleDifference", "math.Approach", "math.Clamp", "math.Round",
     "Matrix", "Mesh", "mesh", "MOUSE_LEFT", "MOUSE_RIGHT", "MOVETYPE_NONE", "net", "NULL",
     "physenv", "RealFrameTime", "RealTime", "render", "RENDERMODE_TRANSALPHA", "ScrH",
