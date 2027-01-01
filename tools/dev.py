@@ -120,6 +120,7 @@ def install(game, files):
         print(f"Saved previous installation to {backup}")
     # Load modules before refreshing the controller and entry point.
     order = {
+        "lua/vectorone/terrain.lua": -2,
         "lua/vectorone/trajectory.lua": -1,
         "lua/vectorone/timeline.lua": -1,
         "lua/vectorone/flight.lua": 1,

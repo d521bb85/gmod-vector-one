@@ -1,12 +1,8 @@
 -- Single-player Sandbox entity assembly. World coordinates are Source units.
-if
-    not SERVER
-    or not game.SinglePlayer()
-    or game.GetMap() ~= "gm_construct"
-    or engine.ActiveGamemode() ~= "sandbox"
-then
+if not SERVER or not game.SinglePlayer() or engine.ActiveGamemode() ~= "sandbox" then
     return
 end
+local terrain = include("vectorone/terrain.lua")
 VectorOne = VectorOne or {}
 local V = VectorOne
 local Z = Vector(0, 0, 1)
@@ -31,6 +27,7 @@ local bodyModel = "models/hunter/blocks/cube1x1x1.mdl"
 local shoe = "models/hunter/plates/plate025x025.mdl"
 local groundOffset = 50
 local liftHeight = 112
+local minHeadroom = terrain.minimumHeadroom(liftHeight)
 local foldTime = 0.75
 local padMass = 9
 local padRadius = 98
@@ -270,7 +267,12 @@ function V.remove()
     end
 end
 local function downRay(c, p)
-    return util.TraceLine({ start = p, endpos = Vector(p.x, p.y, -2500), filter = c.parts, mask = mask })
+    return util.TraceLine({
+        start = p,
+        endpos = Vector(p.x, p.y, terrain.bounds().low.z),
+        filter = c.parts,
+        mask = mask,
+    })
 end
 local function dry(t)
     return t.HitWorld
@@ -281,13 +283,30 @@ local function dry(t)
         and bit.band(util.PointContents(t.HitPos + Z * 2), CONTENTS_WATER) == 0
 end
 -- Test the full pad footprint and a clear vertical approach.
-local function landing(c, x, y, top)
-    local t = downRay(c, Vector(x, y, top))
+local function landing(c, x, y, top, survey, spawn)
+    if not terrain.contains(x, y) then
+        return
+    end
+    local t
+    if survey then
+        t, top = terrain.column(survey, x, y, mask, c.parts)
+    else
+        t = downRay(c, Vector(x, y, top))
+    end
     if not dry(t) then
         return
     end
     local p = t.HitPos
-    if not util.IsInWorld(p + Z * 80) then
+    if spawn then
+        local offset = p - spawn
+        if offset.z > 78 or offset:Length() > 850 or flat(offset):Length() <= 127 then
+            return
+        end
+        -- Floor height and ceiling clearance are separate measurements.
+        -- The player may be indoors with a usable pad just outside.
+        top = min(p.z + 180, terrain.ceiling(p + Z * 56) - 8)
+    end
+    if top - p.z < 174 or not util.IsInWorld(p + Z * 80) then
         return
     end
     local h = util.TraceHull({
@@ -316,19 +335,35 @@ local function landing(c, x, y, top)
     end
     return Vector(x, y, zmax)
 end
-local function nearby(c, at, radius, top)
+local function nearby(c, at, radius, top, spawn)
+    local survey, parking
+    if not top then
+        local origin = IsValid(c.body) and c.body:GetPos() or at + Z * 56
+        survey = terrain.survey(origin)
+    end
     for d = 0, radius, 36 do
         local count = max(1, math.ceil(d * 0.145))
         for i = 0, count - 1 do
             local a = 2 * math.pi * i / count
-            local p = landing(c, at.x + d * math.cos(a), at.y + d * math.sin(a), top or 9600)
+            local p = landing(c, at.x + d * math.cos(a), at.y + d * math.sin(a), top, survey, spawn)
             if p then
-                return p
+                if not spawn or terrain.ceiling(p + Z * 56) - p.z >= 900 then
+                    return p
+                end
+                parking = parking or p
             end
         end
     end
+    return parking
 end
 V.nearby = nearby
+-- Use the player's floor rather than the topmost roof at the same XY.
+-- A vehicle can be parked in a hangar even when there is no flight path.
+local function spawnSite(c, playerPos, aim)
+    local ahead = playerPos + aim * 240
+    return nearby(c, ahead, 648, playerPos.z + 80, playerPos)
+end
+V.spawnSite = spawnSite
 local function assemble(ply, p, test)
     local c = {
         owner = ply,
@@ -430,15 +465,12 @@ local function pathClear(c, r)
 end
 -- Use the same clearance test for a nominal climb and a delayed handoff.
 local function fitArc(c, start, goal, peak, initial, entry)
-    for _ = 1, 16 do
-        if peak > 4320 then
-            return
-        end
-        local r = arc(start, goal, peak, initial, entry)
+    local top = terrain.ceiling(start + Z * groundOffset)
+    for _, candidate in ipairs(terrain.peaks(start.z, goal.z, peak, top)) do
+        local r = arc(start, goal, candidate, initial, entry)
         if r and pathClear(c, r) then
             return r
         end
-        peak = peak + 195
     end
 end
 local function prepare(c, point)
@@ -446,8 +478,12 @@ local function prepare(c, point)
     c.request = nil
     c.arc = nil
     c.peak = nil
-    if abs(point.x) > 13000 or abs(point.y) > 13000 then
+    if not terrain.contains(point.x, point.y) then
         note(c, "OUTSIDE MAP LIMITS")
+        return false
+    end
+    if terrain.ceiling(c.body:GetPos()) - c.body:GetPos().z + groundOffset < minHeadroom then
+        note(c, "LOW CEILING")
         return false
     end
     local p = nearby(c, point, 720)
@@ -683,7 +719,8 @@ local function tick(c, t)
     c.airtime = t - c.lift
     c.maxTilt = max(c.maxTilt, tilt)
     c.maxH = max(c.maxH, z - c.start.z)
-    if tilt > 78 or c.airtime > 47 or p.z > 8800 then
+    local bounds = terrain.bounds()
+    if tilt > 78 or c.airtime > 47 or p.z > bounds.high.z or p.z < bounds.low.z then
         off(c)
         gear(c, true)
         change(c, "FAULT")
@@ -826,7 +863,8 @@ local function tick(c, t)
     end
     if u > r.top and t > c.lastCheck and h > 28 and phase ~= "SETTLE" then
         c.lastCheck = t + 0.26
-        local safe = landing(c, c.goal.x, c.goal.y, c.goal.z + max(180, h + 80))
+        local top = min(c.goal.z + max(180, h + 80), terrain.ceiling(c.goal + Z * 80) - 8)
+        local safe = landing(c, c.goal.x, c.goal.y, top)
         if not safe or abs(safe.z - c.goal.z) > 8 then
             local alt = nearby(c, c.request, 900)
             if alt then
@@ -1193,10 +1231,9 @@ local function summon(p)
     if aim:IsZero() then
         aim = X
     end
-    local here = p:GetPos() + aim * 240
-    local pt = nearby(V.ship or { parts = {} }, here, 360)
-    if not pt or (pt.z - p:GetPos().z) > 78 or (pt - p:GetPos()):Length() > 630 then
-        p:ChatPrint("Vector One • Move to level ground under open sky and try !v1 again")
+    local pt = spawnSite(V.ship or { parts = {} }, p:GetPos(), aim)
+    if not pt then
+        p:ChatPrint("Vector One • Find a level, dry area with room for the cabin and try !v1 again")
         return
     end
     V.remove()
@@ -1206,7 +1243,11 @@ local function summon(p)
         p:ChatPrint("Vector One • Assembly failed. Check Wiremod and the console.")
         return
     end
-    p:ChatPrint("Vector One • Approach the capsule and press E")
+    if terrain.ceiling(pt + Z * 50) - pt.z < minHeadroom then
+        p:ChatPrint("Vector One • Parked under cover. Use !v1 in an open area to fly.")
+    else
+        p:ChatPrint("Vector One • Approach the capsule and press E")
+    end
 end
 concommand.Add("vone_spawn", summon)
 hook.Add("PlayerSay", "VOne.Chat", function(p, str)

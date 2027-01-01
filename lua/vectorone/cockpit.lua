@@ -1,4 +1,4 @@
--- Physical 3D2D displays. Map coordinates are in the gm_construct XY plane.
+-- Physical 3D2D displays. Map coordinates are world X and Y.
 if not CLIENT then
     return
 end
@@ -162,7 +162,8 @@ hook.Add("ShouldDrawLocalPlayer", "VOne.Seat", function()
     end
 end)
 
-local map = { x = -730, y = 0, span = 6500, pending = true, topo = false }
+local terrain = include("vectorone/terrain.lua")
+local map = { x = 0, y = 0, span = 360, pending = true, topo = false }
 local mapSize = 1024
 local mx, my, mw, mh = 352, 0, 736, 510
 local midX, midY = mx + mw / 2, my + mh / 2
@@ -188,26 +189,34 @@ local function world(x, y)
     return map.x + (x - midX) * map.span / mh, map.y - (y - midY) * map.span / mh
 end
 local function move(x, y, range)
-    map.x = clamp(x, -9900, 9900)
-    map.y = clamp(y, -9900, 9900)
-    map.span = clamp(range, 360, 19800)
+    local bounds = terrain.bounds()
+    map.x = clamp(x, bounds.low.x, bounds.high.x)
+    map.y = clamp(y, bounds.low.y, bounds.high.y)
+    map.span = clamp(range, 360, bounds.span)
     map.pending = true
 end
 local function redrawMap()
     local h = map.span * 0.5 * mw / mh
+    local s = map.survey
+    local cameraZ = math.min(s.top - 4, s.origin.z + math.max(1750, map.span * 0.5))
+    local here = Vector(map.x, map.y, s.origin.z)
+    local roof = terrain.ceiling(here)
+    if roof > here.z + 50 then
+        cameraZ = math.min(cameraZ, roof - 12)
+    end
     render.PushRenderTarget(rt)
     render.Clear(29, 35, 47, 255, true, true)
     render.OverrideAlphaWriteEnable(true, false)
     C.mapping = true
     local ok, err = pcall(render.RenderView, {
-        origin = Vector(map.x, map.y, 2850),
+        origin = Vector(map.x, map.y, cameraZ),
         angles = Angle(90, 90, 0),
         x = 0,
         y = 0,
         w = mapSize,
         h = mapSize,
         znear = 3,
-        zfar = 30000,
+        zfar = math.max(512, cameraZ - s.box.low.z + 32),
         drawhud = false,
         drawviewmodel = false,
         drawmonitors = false,
@@ -243,15 +252,11 @@ local function scanRow()
     local row = {}
     for x = 0, 105 do
         local u, v = world(mx + (x + 0.5) * mw / 106, my + (y + 0.5) * mh / 90)
-        local tr = util.TraceLine({
-            start = Vector(u, v, 9600),
-            endpos = Vector(u, v, -2400),
-            mask = bit.bor(MASK_SOLID_BRUSHONLY, CONTENTS_WATER, CONTENTS_WINDOW),
-        })
+        local tr = terrain.column(map.survey, u, v, bit.bor(MASK_SOLID_BRUSHONLY, CONTENTS_WATER, CONTENTS_WINDOW))
         local z = tr.HitPos.z
         local water = bit.band(tr.Contents or 0, CONTENTS_WATER) ~= 0
         local n = clamp(0.65 + 0.2 * tr.HitNormal.z + 0.13 * tr.HitNormal.x + 0.2 * tr.HitNormal.y, 0.35, 1)
-        local k = clamp((z + 160) / 2000, 0, 1)
+        local k = clamp(0.24 + (z - map.survey.origin.z) / math.max(500, map.span * 0.32), 0, 1)
         local col = Color((39 + 135 * k) * n, (72 + 128 * k) * n, (91 + 124 * k) * n)
         if tr.MatType == MAT_GRASS or tr.MatType == MAT_DIRT then
             col = Color(39 * n, 98 * n, 94 * n)
@@ -276,6 +281,16 @@ hook.Add("RenderScene", "VOne.Survey", function()
     if C.mapping or not IsValid(C.body) or EyePos():DistToSqr(C.body:GetPos()) > 1500 ^ 2 then
         return
     end
+    local b = C.body
+    local ready = stage(b) == "READY"
+    if map.body ~= b or (ready and not map.ready) then
+        local p = b:GetPos()
+        map.survey = terrain.survey(p)
+        local scale = map.body ~= b and map.survey.span or map.span
+        map.body = b
+        move(p.x, p.y, scale)
+    end
+    map.ready = ready
     if map.pending then
         redrawMap()
     end
@@ -355,6 +370,11 @@ local function click(b, x, y, right)
         end
         if stage(b) ~= "READY" then
             return
+        end
+        -- Reject off-world clicks before packing signed 16-bit coordinates.
+        -- An explicit invalid pick clears the previous server-side selection.
+        if not terrain.contains(u, v) then
+            u, v = 32767, 32767
         end
         net.Start("VOne.Pick")
         net.WriteInt(math.Round(u), 16)

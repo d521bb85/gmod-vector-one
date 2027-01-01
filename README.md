@@ -8,13 +8,13 @@ A single-seat lander for Garry's Mod. Choose a landing site on the cockpit map. 
 
 1. Enable [Wiremod](https://steamcommunity.com/sharedfiles/filedetails/?id=160250458).
 2. Extract [vector_one.zip](https://github.com/d521bb85/gmod-vector-one/releases/latest/download/vector_one.zip) into `garrysmod/addons/`. Check for `addons/vector_one/lua/autorun/vector_one.lua`.
-3. Start **single-player Sandbox** on **gm_construct**. This is the only supported map and mode.
+3. Start **single-player Sandbox** on any map and find a dry, level area. Leave room overhead for the flight.
 
 ## Fly
 
 | Control | Action |
 | --- | --- |
-| `!v1` in chat | Spawn or replace the lander on level ground under open sky. |
+| `!v1` in chat | Spawn or replace the lander near your position. |
 | **E** | Board near the capsule or exit after landing. |
 | **Left click** | Select a landing site. The white marker shows the accepted site. An amber cross marks a displaced request. |
 | **Right click** | Center the map on the pointer. |
@@ -23,6 +23,8 @@ A single-seat lander for Garry's Mod. Choose a landing site on the cockpit map. 
 | **Left Alt** + mouse | Look around the cabin. |
 
 ![Cockpit during the flip, showing altitude, speed, attitude, course and the flight timeline](docs/images/cockpit.png)
+
+The map opens centered on the lander. A hangar may have enough room to park but too little clearance for flight. For **LOW CEILING**, move outside and use `!v1` again. For **NO CLEAR ARC**, try a closer destination or a different direction.
 
 The autopilot can divert around an occupied landing site. Wait for **LAUNCH** to return before planning another flight. Use `vone_remove` in the console while outside an idle or faulted vehicle.
 

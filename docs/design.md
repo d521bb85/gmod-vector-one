@@ -1,6 +1,6 @@
 # How Vector One flies
 
-Vector One runs in single-player Sandbox on `gm_construct`. The map bounds, survey heights and clearances are specific to that map. The server simulates one craft. The client draws its cabin, instruments and exhaust.
+Vector One runs in single-player Sandbox. It reads the current map at runtime. The server simulates one craft. The client draws its cabin, instruments and exhaust.
 
 ## Runtime dependencies
 
@@ -15,12 +15,40 @@ No Expression 2 chip, Starfall processor, duplication tool, prop pack, external 
 
 | File | Realm | Responsibility |
 | --- | --- | --- |
-| [vector_one.lua](../lua/autorun/vector_one.lua) | Both | Map and game mode checks, client distribution and startup order. |
+| [vector_one.lua](../lua/autorun/vector_one.lua) | Both | Single-player and Sandbox checks, client distribution and startup order. |
+| [terrain.lua](../lua/vectorone/terrain.lua) | Both | World bounds, sky and ceiling probes, terrain survey and candidate apex heights. |
 | [flight.lua](../lua/vectorone/flight.lua) | Server | Part ownership, seat, collision tests, state transitions, feedback control and telemetry. |
 | [trajectory.lua](../lua/vectorone/trajectory.lua) | Server | Climb, yaw schedule, reference trajectory and attitude. |
 | [timeline.lua](../lua/vectorone/timeline.lua) | Both | Flight snapshots, monotonic display state and marker interpolation. |
 | [structure.lua](../lua/vectorone/structure.lua) | Client | Procedural hull, glazing, landing struts, shadows and exhaust. |
 | [cockpit.lua](../lua/vectorone/cockpit.lua) | Client | Seat camera, pointer projection, map layers, instruments and flight events. |
+
+## Map support
+
+No map list or per-map configuration is required. The server and client read the bounds of the world model and keep queries inside the Source coordinate range. The bounds can include a separate 3D skybox, so an upward trace from the craft locates the ceiling of its actual airspace. Both the chart and the landing search trace down from that layer. If the sky steps down, they try the lower ceiling from the elevation of the vehicle.
+
+The spawn search starts 240 units ahead of the player. It expands over nearby points on the player's level, checking room for the cabin and the landing feet. The chart opens centered on the vehicle and its initial scale depends on the available airspace. Zoom and pan limits come from the map bounds. The chart recenters after a flight.
+
+Water, steep slopes and cramped rooms can leave no suitable spawn point. A parked craft still needs space for a climb, a turn and a landing. The planner checks a single arc, so long crossings and routes through tunnels or around buildings can fail. The overhead view selects one surface per map coordinate. It cannot select a specific floor of a building.
+
+![Cockpit on gm_isles with the requested point over water marked in amber and the accepted site on the shore marked in white](images/isles.png)
+
+On `gm_isles`, the amber cross shows the requested point over water. The white marker on shore shows the dry site the server accepted. The blue arrow is the lander.
+
+### In-game checks for v0.7.0
+
+Uncrewed flights in single-player Sandbox reached **READY** after landing on all eight maps below. The checks used selected routes. A map can contain both suitable and unsuitable launch areas.
+
+| Map | Check |
+| --- | --- |
+| `gm_construct` | Existing routes, departure and landing at different elevations. |
+| `gm_flatgrass` | Flight from the raised platform to grass more than 12,000 units below world zero. |
+| `gm_bigcity` | Street departure and elevated landing among buildings. |
+| `gm_valley` | Flight from a bridge toward higher ground. |
+| `gm_boreas` | Survey and landing on uneven snowy terrain. |
+| `gm_isles` | Automatic relocation of a target from water to land. |
+| `gm_genesis` | Parking under cover and a separate flight from an outdoor location. |
+| `gm_fork` | Open-air launch near the edge of the map and landing beyond X = 13,000. |
 
 ## From a click to a route
 
@@ -28,10 +56,10 @@ The 1440 × 626 panel sits in cabin coordinates. Its screen projection maps poin
 
 The satellite layer uses an orthographic render to a 1024 × 1024 texture. The terrain layer samples a 106 × 90 grid in batches of three rows per frame. Height, surface normal, material and water contents determine the colors. Both views use the same coordinate transform. The server checks clearance independently.
 
-1. The client sends two signed 16-bit integers in `VOne.Pick`. Only the seated owner of a ready craft can submit a request. Each coordinate must be within ±13,000 Source units.
+1. The client sends two signed 16-bit integers in `VOne.Pick`. Only the seated owner of a ready craft can submit a request. The server rejects coordinates outside the map bounds and clears the previous selection.
 2. The server traces to a dry world surface, checks the vertical approach and takes 16 perimeter samples at a radius of 103 units. The highest and lowest samples may differ by at most 3.5 units.
 3. If the point fails, the search expands in 36-unit rings out to 720 units. The first passing sample wins. A destination must be at least 160 horizontal units away.
-4. The planner checks a vertical departure shaft and sweeps a hull along the predicted arc at intervals of at most 0.12 seconds. It can try 16 apex heights in 195-unit increments up to world Z 4320.
+4. The planner checks a vertical departure shaft and sweeps a hull along the predicted arc at intervals of at most 0.12 seconds. The local ceiling limits the apex, with 190 units of clearance. The planner tries the preferred height, up to 15 higher candidates and up to six lower candidates. Each must pass the same trajectory and collision checks.
 5. The empty `VOne.Go` message requests a launch. The server checks the hardware and replans at launch request and at countdown expiry. A change of more than one unit in the accepted site requires confirmation.
 
 ## Reference motion and feedback
@@ -58,7 +86,7 @@ Each physics tick adds bounded position and velocity corrections to reference ac
 
 A delayed launch continues climbing while the controller tries to regain alignment. If the handoff exceeds its allowance by 1.65 seconds, the controller attempts a return to the departure site. After the apex, while more than 28 units above the target, the controller rechecks the approach approximately every 0.26 seconds. A blocked site expands the search radius to 900 units. A large diversion can trigger immediate terminal control.
 
-The collision hull approximates the visible cabin. Moving objects can enter an already checked path. A nearby landing site or a clear route back is never guaranteed. Loss of a thruster in flight, excessive tilt, a 47-second timeout or a high-altitude limit can cut power and enter **FAULT**. Remove the vehicle from outside with `vone_remove` or summon a replacement. Fuel consumption, atmospheric drag and structural damage simulation are outside this model.
+The collision hull approximates the visible cabin. Moving objects can enter an already checked path. A nearby landing site or a clear route back is never guaranteed. Loss of a thruster in flight, excessive tilt, a 47-second timeout or leaving the vertical world bounds can cut power and enter **FAULT**. Remove the vehicle from outside with `vone_remove` or summon a replacement. Fuel consumption, atmospheric drag and structural damage simulation are outside this model.
 
 ![The lander approaching a rooftop with the four struts extended](images/landing.jpg)
 

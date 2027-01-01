@@ -1,9 +1,10 @@
--- Vector One | single-player, gm_construct only
-if not game.SinglePlayer() or game.GetMap() ~= "gm_construct" or engine.ActiveGamemode() ~= "sandbox" then
+-- Vector One | single-player Sandbox
+if not game.SinglePlayer() or engine.ActiveGamemode() ~= "sandbox" then
     return
 end
 if SERVER then
     AddCSLuaFile()
+    AddCSLuaFile("vectorone/terrain.lua")
     AddCSLuaFile("vectorone/timeline.lua")
     AddCSLuaFile("vectorone/cockpit.lua")
     AddCSLuaFile("vectorone/structure.lua")

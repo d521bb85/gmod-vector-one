@@ -39,11 +39,12 @@ local function boot(single, level, mode, server)
     return table.concat(calls, ",")
 end
 assert(boot(false, "gm_construct", "sandbox", true) == "")
-assert(boot(true, "gm_flatgrass", "sandbox", true) == "")
+assert(boot(true, "gm_flatgrass", "sandbox", true) == boot(true, "gm_construct", "sandbox", true))
+assert(boot(true, "custom_valley", "sandbox", false) == "vectorone/structure.lua,vectorone/cockpit.lua")
 assert(boot(true, "gm_construct", "other", true) == "")
 assert(
     boot(true, "gm_construct", "sandbox", true)
-        == "self,vectorone/timeline.lua,vectorone/cockpit.lua,vectorone/structure.lua,vectorone/flight.lua"
+        == "self,vectorone/terrain.lua,vectorone/timeline.lua,vectorone/cockpit.lua,vectorone/structure.lua,vectorone/flight.lua"
 )
 assert(boot(true, "gm_construct", "sandbox", false) == "vectorone/structure.lua,vectorone/cockpit.lua")
 print("Map, mode and realm guards passed.")
@@ -157,12 +158,22 @@ print(count .. " reference trajectories and 7 upright climbs passed.")
 -- A flat test map with a switchable blockage in the vertical departure shaft.
 local now, blocked, occupied = 0, false, false
 local callbacks = {}
+local ground, roof, stepped, water = 0, 12000, false, false
+local shelter = false
+local world = {
+    GetModelBounds = function()
+        return vec(-16384, -16384, -16384), vec(16384, 16384, 16384)
+    end,
+}
 env.SERVER = true
 env.Color = noop
 env.game = {
     SinglePlayer = yes,
+    GetWorld = function()
+        return world
+    end,
     GetMap = function()
-        return "gm_construct"
+        return "custom_valley"
     end,
 }
 env.engine = {
@@ -202,7 +213,20 @@ env.util = {
     IsInWorld = yes,
     PointContents = noop,
     TraceLine = function(t)
-        return { HitWorld = true, HitNormal = vec(0, 0, 1), HitPos = vec(t.start.x, t.start.y, 0) }
+        local ceiling = stepped and t.start.x > 1000 and roof - 1000 or roof
+        if shelter and t.start.x < 330 then
+            ceiling = ground + 142
+        end
+        local up = t.endpos.z > t.start.z
+        local outside = t.start.z > ceiling
+        local z = (up or outside) and ceiling or ground
+        return {
+            Hit = true,
+            HitWorld = not water,
+            HitSky = up or outside,
+            HitNormal = vec(0, 0, 1),
+            HitPos = vec(t.start.x, t.start.y, z),
+        }
     end,
     TraceHull = function(t)
         local onSite = occupied and t.maxs.z == 6 and math.abs(t.start.x - 1500) < 10
@@ -230,7 +254,7 @@ assert(not pcall(addon.spawn, {}, zero, true))
 assert(partial.removed and not addon.ship, "failed assembly left parts behind")
 local body = {
     GetPos = function()
-        return vec(0, 0, 50)
+        return vec(0, 0, ground + 50)
     end,
     GetUp = function()
         return vec(0, 0, 1)
@@ -260,7 +284,7 @@ local c = {
 addon.ship = c
 local goal = vec(1500, 0, 0)
 assert(addon.plan(c, goal))
-assert(not addon.plan(c, vec(15000, 0, 0)) and not c.planned and not c.request)
+assert(not addon.plan(c, vec(17000, 0, 0)) and not c.planned and not c.request)
 assert(addon.plan(c, goal))
 addon.start(c)
 assert(c.phase == "COUNT")
@@ -282,3 +306,41 @@ c.pads[1].removed = true
 addon.start(c)
 assert(c.phase == "READY" and not c.planned)
 print("Assembly rollback, invalid selection, countdown obstruction, alternate site and missing gear passed.")
+local localWorld = env.game.GetWorld
+env.game.GetWorld = function()
+    return {
+        GetModelBounds = function()
+            return vec(-1800, 4200, -6400), vec(1800, 7400, -4900)
+        end,
+    }
+end
+local smallMap = env.include("vectorone/terrain.lua")
+local surveyHere = smallMap.survey(vec(300, 6000, -6000))
+assert(smallMap.contains(300, 6000) and not smallMap.contains(0, 0))
+assert(surveyHere.span <= smallMap.bounds().span and smallMap.bounds().low.z < -6400)
+env.game.GetWorld = localWorld
+local terrain = env.include("vectorone/terrain.lua")
+assert(terrain.contains(15400, -15100) and not terrain.contains(16900, 0))
+for _, level in ipairs({ -11400, -4500, 0, 9600, 13400 }) do
+    ground, roof = level, math.min(16300, level + 4800)
+    local p = assert(addon.spawnSite(c, vec(0, 0, ground), vec(1, 0, 0)))
+    close(p.z, ground)
+    local survey = terrain.survey(p + vec(0, 0, 50))
+    close(survey.top, roof - 8)
+    assert(addon.plan(c, goal) and c.peak < roof - 175 and c.goal.z == ground)
+end
+ground, roof = 0, 760
+assert(addon.plan(c, vec(550, 0, 0)) and c.peak <= roof - 190, "low ceiling")
+roof = 330
+assert(addon.spawnSite(c, zero, vec(1, 0, 0)) and not addon.plan(c, goal), "park only")
+assert(c.message == "LOW CEILING")
+roof = 155
+assert(not addon.spawnSite(c, zero, vec(1, 0, 0)))
+roof, shelter = 4000, true
+assert(addon.spawnSite(c, zero, vec(1, 0, 0)).x >= 330, "check clearance outside a low shelter")
+shelter = false
+roof, stepped = 4000, true
+assert(addon.plan(c, goal), "lower sky sector")
+water = true
+assert(not addon.spawnSite(c, zero, vec(1, 0, 0)) and not addon.plan(c, goal))
+print("Map bounds, elevated floors, deep valleys, stepped sky, water and headroom passed.")
