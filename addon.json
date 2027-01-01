@@ -1,0 +1,6 @@
+{
+  "title": "Vector One",
+  "type": "vehicle",
+  "tags": ["build", "fun"],
+  "ignore": [".*", "docs/*", "tools/*", "tests/*", "*.md", "*.toml", "LICENSE", "dist/*"]
+}

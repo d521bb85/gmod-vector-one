@@ -1,0 +1,1239 @@
+-- Single-player Sandbox entity assembly. World coordinates are Source units.
+if
+    not SERVER
+    or not game.SinglePlayer()
+    or game.GetMap() ~= "gm_construct"
+    or engine.ActiveGamemode() ~= "sandbox"
+then
+    return
+end
+VectorOne = VectorOne or {}
+local V = VectorOne
+local Z = Vector(0, 0, 1)
+local X = Vector(1, 0, 0)
+local Y = Vector(0, 1, 0)
+local clamp, abs, sqrt, max, min = math.Clamp, math.abs, math.sqrt, math.max, math.min
+local function flat(p)
+    return Vector(p.x, p.y, 0)
+end
+local function cap(v, n)
+    if v:LengthSqr() > n * n then
+        return v:GetNormalized() * n
+    end
+    return v
+end
+local function polar(i)
+    local a = math.rad(45 + 90 * (i - 1))
+    return Vector(math.cos(a), math.sin(a), 0)
+end
+local small = "models/hunter/blocks/cube025x025x025.mdl"
+local bodyModel = "models/hunter/blocks/cube1x1x1.mdl"
+local shoe = "models/hunter/plates/plate025x025.mdl"
+local groundOffset = 50
+local liftHeight = 112
+local foldTime = 0.75
+local padMass = 9
+local padRadius = 98
+local mask = bit.bor(MASK_SOLID, CONTENTS_WATER)
+local logging =
+    CreateConVar("vone_log", "0", FCVAR_ARCHIVE, "Write Vector One events to data/vectorone/flight.txt")
+local function report(str)
+    if not logging:GetBool() then
+        return
+    end
+    file.CreateDir("vectorone")
+    file.Append("vectorone/flight.txt", os.date("%H:%M:%S") .. " " .. str .. "\n")
+end
+V.log = report
+local function note(c, s)
+    c.message = s
+    if IsValid(c.owner) and not c.testing and not IsValid(c.seat:GetDriver()) then
+        c.owner:ChatPrint("Vector One • " .. s)
+    end
+end
+local function track(c, e)
+    c.parts[#c.parts + 1] = e
+    if IsValid(c.body) and e ~= c.body then
+        c.body:DeleteOnRemove(e)
+    end
+    return e
+end
+local function part(c, class, mdl, p, a, mass, col)
+    local e = ents.Create(class)
+    assert(IsValid(e), "Missing entity " .. class)
+    track(c, e)
+    e:SetModel(mdl)
+    e:SetPos(p)
+    e:SetAngles(a)
+    e:SetCreator(c.owner)
+    e:Spawn()
+    e:Activate()
+    assert(IsValid(e) and IsValid(e:GetPhysicsObject()), "No physics: " .. mdl)
+    e:SetMaterial("models/debug/debugwhite")
+    e:SetColor(col or Color(29, 38, 47))
+    local ph = e:GetPhysicsObject()
+    ph:EnableMotion(false)
+    ph:SetMass(mass)
+    ph:EnableDrag(false)
+    ph:SetDamping(0, 0)
+    e.DoNotDuplicate = true
+    e:SetNWBool("v1_part", true)
+    return e
+end
+local function weld(c, e)
+    local w = constraint.Weld(c.body, e, 0, 0, 0, true, false)
+    assert(IsValid(w), "Weld failed")
+    track(c, w)
+    e:DeleteOnRemove(w)
+    e:GetPhysicsObject():EnableMotion(true)
+    e:GetPhysicsObject():Wake()
+end
+local function hidePhysics(e)
+    -- Only the physics shape collides. Structure.lua draws the finished surface.
+    e:SetRenderMode(RENDERMODE_TRANSALPHA)
+    e:SetColor(Color(0, 0, 0, 0))
+    e:DrawShadow(false)
+end
+if V.ship then
+    if IsValid(V.ship.body) then
+        hidePhysics(V.ship.body)
+    end
+    for _, j in ipairs(V.ship.jets) do
+        if IsValid(j) then
+            j:DrawShadow(false)
+        end
+    end
+    for i, e in ipairs(V.ship.pads) do
+        if IsValid(e) and IsValid(V.ship.body) then
+            hidePhysics(e)
+            V.ship.body:SetNWEntity("v1_pad" .. i, e)
+        end
+    end
+end
+local function pad(c, i)
+    local e = part(
+        c,
+        "prop_physics",
+        shoe,
+        c.body:LocalToWorld(polar(i) * padRadius - Z * 48.25),
+        c.body:GetAngles(),
+        padMass,
+        Color(53, 63, 70)
+    )
+    e:SetCollisionGroup(COLLISION_GROUP_WEAPON)
+    hidePhysics(e)
+    -- A new collision plate belongs to an already moving leg. Starting it
+    -- at rest steals momentum and gives the pilot a bump before touchdown.
+    local v = c.ph:GetVelocityAtPoint(e:GetPos())
+    local omega = c.ph:GetAngleVelocity()
+    weld(c, e)
+    local plate = e:GetPhysicsObject()
+    plate:SetVelocityInstantaneous(v)
+    plate:AddAngleVelocity(omega - plate:GetAngleVelocity())
+    c.pads[i] = e
+    c.body:SetNWEntity("v1_pad" .. i, e)
+    if i == 4 then
+        c.body:SetNWFloat("v1_span", padRadius)
+    end
+end
+local function gear(c, down)
+    if down == c.down then
+        return
+    end
+    c.down = down
+    if not down then
+        c.body:SetNWFloat("v1_span", padRadius)
+        c.body:SetNWFloat("v1_foldEnd", CurTime() + foldTime)
+    end
+    c.body:SetNWBool("v1_down", down)
+    if not down then
+        for i, e in ipairs(c.pads) do
+            c.body:SetNWEntity("v1_pad" .. i, NULL)
+            if IsValid(e) then
+                e:Remove()
+            end
+        end
+        c.pads = {}
+        for i = #c.parts, 1, -1 do
+            if not IsValid(c.parts[i]) then
+                table.remove(c.parts, i)
+            end
+        end
+    end
+end
+local function touchGear(c)
+    if c.down and #c.pads == 0 then
+        for i = 1, 4 do
+            pad(c, i)
+        end
+    end
+end
+local function setJet(j, n)
+    n = clamp(n, -1, 1)
+    if abs(n) < 0.0105 then
+        n = 0
+    end
+    -- Track short pulses that fall between successive display updates.
+    if IsValid(j) and abs(n) > abs(j.v1pulse or 0) then
+        j.v1pulse = n
+    end
+    if IsValid(j) and j.lastValue ~= n then
+        j:TriggerInput("A", n)
+        j.lastValue = n
+    end
+end
+local function off(c)
+    for _, e in ipairs(c.jets) do
+        setJet(e, 0)
+    end
+    c.thrust = 0
+end
+local function attachEngine(c, i, pos, axis, power)
+    local b = c.body
+    local j = part(
+        c,
+        "gmod_wire_thruster",
+        small,
+        b:LocalToWorld(pos),
+        b:LocalToWorldAngles((-axis):Angle() + Angle(90, 0, 0)),
+        9
+    )
+    -- Wire's local +Z is the exhaust direction.
+
+    local nz = j.ThrustOffset.z
+    assert(nz > 0 and j:GetUp():Dot(b:LocalToWorld(axis) - b:GetPos()) < -0.99, "Jet axis")
+    j:Setup(power / (nz * 50), 0, 1, "none", "none", true, true, true, "")
+    j:SetCollisionGroup(COLLISION_GROUP_WEAPON)
+    j:DrawShadow(false)
+    j:SetNWInt("v1_jet", i)
+    c.jets[i] = j
+    weld(c, j)
+end
+local function placeSeat(c)
+    local s = ents.Create("prop_vehicle_prisoner_pod")
+    assert(IsValid(s), "Cannot create pilot seat")
+    track(c, s)
+    s:SetModel("models/nova/jeep_seat.mdl")
+    s:SetKeyValue("vehiclescript", "scripts/vehicles/prisoner_pod.txt")
+    s:SetKeyValue("limitview", "0")
+    s:SetCreator(c.owner)
+    local a = Angle(-51, 0, 0)
+    a:RotateAroundAxis(a:Up(), -90)
+    s:SetPos(c.body:LocalToWorld(Vector(4, 0, 42)))
+    s:SetAngles(c.body:LocalToWorldAngles(a))
+    s:Spawn()
+    s:Activate()
+    assert(IsValid(s), "Pilot seat failed to spawn")
+    local seatType = list.Get("Vehicles").Seat_Jeep
+    if seatType then
+        s.HandleAnimation = seatType.HandleAnimation
+    end
+    s:SetParent(c.body)
+    s:SetMoveType(MOVETYPE_NONE)
+    s:SetNotSolid(true)
+    s:SetNWEntity("v1_parent", c.body)
+    s.DoNotDuplicate = true
+    c.body:SetNWEntity("v1_chair", s)
+    c.seat = s
+end
+-- A welded collision shell takes prop and bullet impacts. The curved panes
+-- and cabin framing are drawn separately so the pilot can see through them.
+local function canopy(c)
+    if IsValid(c.shell) then
+        return
+    end
+    local b = c.body
+    local hull =
+        part(c, "prop_physics", "models/hunter/misc/sphere175x175.mdl", b:LocalToWorld(Z * 70), b:GetAngles(), 6)
+    hull:SetRenderMode(RENDERMODE_TRANSALPHA)
+    hull:SetColor(Color(0, 0, 0, 0))
+    hull:DrawShadow(false)
+    weld(c, hull)
+    c.shell = hull
+    c.baseMass = 128 + 8 * 9 + 6
+    b:SetNWEntity("v1_shell", hull)
+end
+function V.remove()
+    local c = V.ship
+    if not c then
+        return
+    end
+    V.ship = nil
+    -- Removing all tracked parts also removes any active thrust.
+    if IsValid(c.seat) and IsValid(c.seat:GetDriver()) then
+        c.seat:GetDriver():ExitVehicle()
+    end
+    for i = #c.parts, 1, -1 do
+        if IsValid(c.parts[i]) then
+            c.parts[i]:Remove()
+        end
+    end
+end
+local function downRay(c, p)
+    return util.TraceLine({ start = p, endpos = Vector(p.x, p.y, -2500), filter = c.parts, mask = mask })
+end
+local function dry(t)
+    return t.HitWorld
+        and not t.StartSolid
+        and not t.HitSky
+        and t.HitNormal.z > 0.991
+        and bit.band(t.Contents or 0, CONTENTS_WATER) == 0
+        and bit.band(util.PointContents(t.HitPos + Z * 2), CONTENTS_WATER) == 0
+end
+-- Test the full pad footprint and a clear vertical approach.
+local function landing(c, x, y, top)
+    local t = downRay(c, Vector(x, y, top))
+    if not dry(t) then
+        return
+    end
+    local p = t.HitPos
+    if not util.IsInWorld(p + Z * 80) then
+        return
+    end
+    local h = util.TraceHull({
+        start = Vector(x, y, top - 5),
+        endpos = p + Z * 8,
+        mins = Vector(-95, -95, 0),
+        maxs = Vector(95, 95, 6),
+        filter = c.parts,
+        mask = mask,
+    })
+    if h.StartSolid or h.Hit then
+        return
+    end
+    local zmin, zmax = p.z, p.z
+    for i = 0, 15 do
+        local q = p
+            + Vector(math.cos(i * math.pi / 8) * (padRadius + 5), math.sin(i * math.pi / 8) * (padRadius + 5), 26)
+        local tr = downRay(c, q)
+        if not dry(tr) then
+            return
+        end
+        zmin, zmax = min(zmin, tr.HitPos.z), max(zmax, tr.HitPos.z)
+        if zmax - zmin > 3.5 then
+            return
+        end
+    end
+    return Vector(x, y, zmax)
+end
+local function nearby(c, at, radius, top)
+    for d = 0, radius, 36 do
+        local count = max(1, math.ceil(d * 0.145))
+        for i = 0, count - 1 do
+            local a = 2 * math.pi * i / count
+            local p = landing(c, at.x + d * math.cos(a), at.y + d * math.sin(a), top or 9600)
+            if p then
+                return p
+            end
+        end
+    end
+end
+V.nearby = nearby
+local function assemble(ply, p, test)
+    local c = {
+        owner = ply,
+        testing = test,
+        parts = {},
+        jets = {},
+        pads = {},
+        phase = "READY",
+        down = true,
+        thrust = 0,
+        message = "READY FOR FLIGHT",
+        clock = 0,
+        flight = 0,
+    }
+    V.ship = c
+    local b = part(c, "prop_physics", bodyModel, p + Z * (groundOffset + 1), angle_zero, 128, Color(26, 35, 47))
+    c.body = b
+    hidePhysics(b)
+    b:SetNWBool("v1_body", true)
+    b:SetNWBool("v1_down", true)
+    b:SetUseType(SIMPLE_USE)
+    b:SetNWString("v1_phase", "READY")
+    local ph = b:GetPhysicsObject()
+    c.ph = ph
+    c.baseMass = 128 + 8 * 9
+    c.mainMax = 145000
+    c.sideMax = 41000
+    for i = 1, 4 do
+        attachEngine(c, i, polar(i) * 29 - Z * 20, Z, c.mainMax)
+    end
+    attachEngine(c, 5, Y * 29 - Z * 4, X, c.sideMax)
+    attachEngine(c, 6, -Y * 29 - Z * 4, X, c.sideMax)
+    attachEngine(c, 7, X * 29 - Z * 4, Y, c.sideMax)
+    attachEngine(c, 8, -X * 29 - Z * 4, Y, c.sideMax)
+    placeSeat(c)
+    canopy(c)
+    touchGear(c)
+    ph:EnableMotion(true)
+    ph:Wake()
+    c.planned = false
+    c.goal = p
+    c.start = p
+    c.alt = 0
+    c.homeYaw = b:GetAngles().y
+    report("Spawn " .. tostring(p) .. " mass " .. ph:GetMass() .. " inertia " .. tostring(ph:GetInertia()))
+    return c
+end
+-- Keep all callers atomic, including development flights.
+function V.spawn(ply, p, test)
+    assert(
+        IsValid(ply) and not V.ship and scripted_ents.GetStored("gmod_wire_thruster"),
+        "Missing Wiremod or already spawned"
+    )
+    local ok, result = pcall(assemble, ply, p, test)
+    if ok then
+        return result
+    end
+    V.remove()
+    error(result, 0)
+end
+-- Record the actual transition before the slower telemetry timer samples it.
+local bypass = { LIFT = 1, BOOST = 2, PITCH = 2, COAST = 3, FLIP = 4 }
+local function change(c, phase)
+    if c.phase ~= phase then
+        if (phase == "CAPTURE" or phase == "LAND") and not c.skippedFrom then
+            c.skippedFrom = bypass[c.phase]
+        end
+        c.phase = phase
+        c.clock = CurTime()
+        c.body:SetNWString("v1_phase", phase)
+        report(phase .. "  " .. tostring(c.body:GetPos()) .. " v " .. tostring(c.ph:GetVelocity()))
+    end
+end
+local timeline = include("vectorone/timeline.lua")
+local trajectory = include("vectorone/trajectory.lua")
+local blend, liftProfile, arc = trajectory.blend, trajectory.liftProfile, trajectory.arc
+local sample, steer, attitude = trajectory.sample, trajectory.steer, trajectory.attitude
+local function pathClear(c, r)
+    local last = r.start + Z * groundOffset
+    local n = math.ceil(r.total / 0.12)
+    for i = 1, n do
+        local t = i * r.total / n
+        local center = sample(r, t) + Z * groundOffset
+        local width = t < 0.42 and 106 or 112
+        local sweep = util.TraceHull({
+            start = last,
+            endpos = center,
+            mins = Vector(-width, -width, -35),
+            maxs = Vector(width, width, 122),
+            filter = c.parts,
+            mask = mask,
+        })
+        if sweep.StartSolid or sweep.Hit or not util.IsInWorld(center) then
+            return false
+        end
+        last = center
+    end
+    return true
+end
+-- Use the same clearance test for a nominal climb and a delayed handoff.
+local function fitArc(c, start, goal, peak, initial, entry)
+    for _ = 1, 16 do
+        if peak > 4320 then
+            return
+        end
+        local r = arc(start, goal, peak, initial, entry)
+        if r and pathClear(c, r) then
+            return r
+        end
+        peak = peak + 195
+    end
+end
+local function prepare(c, point)
+    c.planned = false
+    c.request = nil
+    c.arc = nil
+    c.peak = nil
+    if abs(point.x) > 13000 or abs(point.y) > 13000 then
+        note(c, "OUTSIDE MAP LIMITS")
+        return false
+    end
+    local p = nearby(c, point, 720)
+    if not p then
+        note(c, "NO SAFE LANDING SITE")
+        return false
+    end
+    local start = c.body:GetPos() - Z * groundOffset
+    local dist = flat(p - start):Length()
+    if dist < 160 then
+        note(c, "PICK A MORE DISTANT SITE")
+        return false
+    end
+    local initial = c.body:GetAngles().y
+    local yaw = math.AngleDifference((p - start):Angle().y, initial)
+    local climb = trajectory.climbTime(yaw)
+    local height, entry = liftProfile(climb, climb)
+    local release = start + Z * height
+    local shaft = util.TraceHull({
+        start = start + Z * groundOffset,
+        endpos = release + Z * groundOffset,
+        mins = Vector(-104, -104, -34),
+        maxs = Vector(104, 104, 132),
+        filter = c.parts,
+        mask = mask,
+    })
+    if shaft.StartSolid or shaft.Hit then
+        note(c, "LIFTOFF BLOCKED")
+        return false
+    end
+    local peak = max(start.z + liftHeight, p.z) + clamp(427 + dist * 0.29, 522, 2940)
+    local route = fitArc(c, release, p, peak, initial, entry)
+    if not route then
+        note(c, "NO CLEAR ARC")
+        return false
+    end
+    route.liftTime = climb
+    c.request = point
+    c.arc = route
+    c.start = start
+    c.goal = p
+    c.peak = route.peak
+    c.dist = dist
+    c.planned = true
+    c.shift = flat(p - point):Length()
+    note(c, c.shift > 5 and "ALTERNATE SITE" or "TRAJECTORY LOCKED")
+    return true
+end
+function V.plan(c, point)
+    if c.phase ~= "READY" then
+        return false
+    end
+    return prepare(c, point)
+end
+local function healthy(c)
+    if not IsValid(c.body) or not IsValid(c.ph) or not IsValid(c.seat) or not IsValid(c.shell) then
+        return false
+    end
+    for i = 1, 8 do
+        if not IsValid(c.jets[i]) then
+            return false
+        end
+    end
+    for i = 1, 4 do
+        if not IsValid(c.pads[i]) then
+            return false
+        end
+    end
+    return true
+end
+function V.start(c)
+    if not c.planned or c.phase ~= "READY" then
+        return
+    end
+    if not healthy(c) then
+        c.planned = false
+        note(c, "CHECK VEHICLE")
+        return
+    end
+    local approved = c.goal
+    if not V.plan(c, c.request) then
+        return
+    end
+    if c.goal:DistToSqr(approved) > 1 then
+        note(c, "SITE CHANGED")
+        return
+    end
+    c.completed = false
+    c.skippedFrom = nil
+    c.progress = 0
+    c.touchTime = nil
+    c.launchAt = CurTime() + 3
+    c.planned = false
+    c.maxTilt = 0
+    c.maxH = 0
+    c.lastCheck = 0
+    c.airtime = 0
+    c.flight = c.flight + 1
+    c.homeYaw = c.arc.initial
+    c.spin = 0
+    c.aborted = false
+    c.error = nil
+    change(c, "COUNT")
+end
+local function motors(c, vert, side, lean)
+    local ph = c.ph
+    local mass = c.baseMass + #c.pads * padMass
+    local g = -physenv.GetGravity().z
+    local world = side + Z * (vert + g)
+    local force = ph:WorldToLocalVector(world) * mass
+    local target = ph:WorldToLocalVector((Z + lean):GetNormalized())
+    local rates = ph:GetAngleVelocity() * math.pi / 180
+    -- The deployed foot plates sit well outboard of the body.
+    local inertia = 123000 * (1 + 0.33 * #c.pads)
+    local mx = inertia * (-target.y * 59 - rates.x * 13)
+    local my = inertia * (target.x * 59 - rates.y * 13)
+    local delta = math.rad(math.AngleDifference(c.homeYaw, c.body:GetAngles().y))
+    local desiredYaw = clamp(delta * 4.8 + math.rad(c.spin or 0), -2.85, 2.85)
+    local mz = 127000 * (desiredYaw - rates.z) * 9.4
+    -- Opposed pulses on the bidirectional jets rotate the hull during coast.
+    local main = clamp(force.z / 4, -c.mainMax * 0.065, c.mainMax * 0.91)
+    for i = 1, 4 do
+        local d = polar(i) * 29
+        setJet(c.jets[i], (main + (mx * d.y - my * d.x) / (2 * 29 * 29)) / c.mainMax)
+    end
+    local budget = abs(c.spin or 0) > 1 and 14700 or 8200
+    local yaw = clamp(mz / 116, -budget, budget)
+    local room = min(36500, c.sideMax - abs(yaw))
+    local a = clamp(force.x / 2, -room, room)
+    local b = clamp(force.y / 2, -room, room)
+    setJet(c.jets[5], (a - yaw) / c.sideMax)
+    setJet(c.jets[6], (a + yaw) / c.sideMax)
+    setJet(c.jets[7], (b + yaw) / c.sideMax)
+    setJet(c.jets[8], (b - yaw) / c.sideMax)
+    c.thrust = max(0, main / c.mainMax)
+end
+-- The planner uses the highest terrain sample, which can be several units
+-- above the ground under a particular foot. Hand the load to the plates
+-- using their own clearances. No motion is imposed on the flight body.
+local function contact(c)
+    local gap = math.huge
+    for _, plate in ipairs(c.pads) do
+        if not IsValid(plate) then
+            return false
+        end
+        local foot = plate:LocalToWorld(Vector(0, 0, plate:OBBMins().z))
+        local tr = util.TraceLine({ start = foot + Z * 8, endpos = foot - Z * 12, mask = MASK_SOLID_BRUSHONLY })
+        if tr.Hit and not tr.StartSolid then
+            gap = min(gap, foot.z - tr.HitPos.z)
+        end
+    end
+    return gap <= 0.34
+end
+local function settle(c, t)
+    local age = t - c.clock
+    if age >= 0.26 then
+        off(c)
+        return
+    end
+    local level = (c.touchPower or 0) * (1 - blend(age / 0.26))
+    for i = 1, 8 do
+        setJet(c.jets[i], i <= 4 and level or 0)
+    end
+    c.thrust = level
+end
+local function tick(c, t)
+    local b = c.body
+    if not IsValid(b) or not IsValid(c.seat) or not IsValid(c.ph) then
+        V.remove()
+        return
+    end
+    local p = b:GetPos()
+    local v = c.ph:GetVelocity()
+    local q = flat(c.goal - p)
+    local distance = q:Length()
+    local z = p.z - groundOffset
+    local h = z - c.goal.z
+    local g = -physenv.GetGravity().z
+    local tilt = math.deg(math.acos(clamp(b:GetUp().z, -1, 1)))
+    local phase = c.phase
+    if phase == "READY" then
+        if not IsValid(c.shell) and v:Length() < 5 and not IsValid(c.seat:GetDriver()) then
+            canopy(c)
+            c.message = "READY FOR FLIGHT"
+            c.planned = false
+            c.request = nil
+        end
+        return
+    end
+    if phase == "FAULT" then
+        return
+    end
+    if phase == "COUNT" then
+        if t < c.launchAt then
+            return
+        end
+        if not healthy(c) or tilt > 7 or v:Length() > 20 or not c.ph:IsMotionEnabled() then
+            change(c, "READY")
+            note(c, "CHECK LANDING GEAR")
+            return
+        end
+        -- Props can move during the countdown. Never silently launch toward
+        -- a different site than the pilot saw when pressing LAUNCH.
+        local approved = c.goal
+        if not prepare(c, c.request) then
+            change(c, "READY")
+            return
+        end
+        if c.goal:DistToSqr(approved) > 1 then
+            change(c, "READY")
+            note(c, "SITE CHANGED")
+            return
+        end
+        c.planned = false
+        c.homeYaw = c.arc.initial
+        c.fwd, c.reverse, c.miss, c.maxCross, c.cross = 0, 0, 0, 0, 0
+        c.final, c.divert, c.recovery = false, false, 0
+        c.lift = t
+        c.release = nil
+        c.fold = nil
+        c.yawDrift = 0
+        c.before = c.homeYaw
+        change(c, "LIFT")
+        phase = c.phase
+    end
+    for _, j in ipairs(c.jets) do
+        if not IsValid(j) then
+            off(c)
+            change(c, "FAULT")
+            return
+        end
+    end
+    c.airtime = t - c.lift
+    c.maxTilt = max(c.maxTilt, tilt)
+    c.maxH = max(c.maxH, z - c.start.z)
+    if tilt > 78 or c.airtime > 47 or p.z > 8800 then
+        off(c)
+        gear(c, true)
+        change(c, "FAULT")
+        return
+    end
+    local groundClear = z - c.start.z
+    local r = c.arc
+    -- Fold the feet as soon as they clear the surface. Yaw while rising,
+    -- holding the body axis upright until all four struts are home.
+    if not c.release then
+        local d = flat(c.start - p)
+        if groundClear > 9 and not c.fold then
+            gear(c, false)
+            c.fold = t
+        end
+        local dt = c.airtime
+        steer(c, r, dt)
+        local target, vz, az = liftProfile(dt, r.liftTime)
+        local err = abs(math.AngleDifference(r.heading, b:GetAngles().y))
+        local stowed = c.fold and t - c.fold >= foldTime + 0.075
+        local aligned = err < 4 and abs(c.ph:GetAngleVelocity().z) < 24
+        local clear = stowed and groundClear >= liftHeight and tilt < 5 and v.z > 65
+        local depart = dt >= r.liftTime and aligned and clear and d:Length() < 27 and flat(v):Length() < 45
+        local fail = dt > r.liftTime + 1.65
+        -- A shove may delay stow or heading capture. Keep climbing, then
+        -- refit from that height with the actual upward speed. No hover.
+        if depart and (dt > r.liftTime + 0.035 or abs(target - groundClear) > 8 or abs(v.z - vz) > 18) then
+            local fresh = fitArc(c, c.start + Z * groundClear, c.goal, r.peak, r.initial, v.z)
+            if fresh then
+                fresh.liftTime = r.liftTime
+                c.arc = fresh
+                c.peak = fresh.peak
+                r = fresh
+            else
+                fail = true
+            end
+        end
+        if fail then
+            c.release = t - r.total
+            c.final = true
+            c.goal = c.start
+            c.request = c.start
+            c.divert = true
+            c.homeYaw = c.before
+            c.spin = 0
+            c.aborted = true
+            report(
+                string.format(
+                    "ABORT lift h=%.1f drift=%.1f speed=%.1f tilt=%.1f",
+                    groundClear,
+                    d:Length(),
+                    v:Length(),
+                    tilt
+                )
+            )
+            note(c, "RETURN TO LAUNCH")
+        elseif depart then
+            c.release = t
+            c.spin = 0
+            c.homeYaw = r.heading
+            report(
+                string.format(
+                    "RELEASE time=%.2f rise=%.1f vz=%.1f folded=%.2f turn=%.1f heading=%.1f err=%.2f drift=%.2f",
+                    dt,
+                    groundClear,
+                    v.z,
+                    t - c.fold,
+                    r.turn,
+                    r.heading,
+                    err,
+                    d:Length()
+                )
+            )
+        else
+            local vertical = az + clamp(16 * (target - groundClear) + 7.8 * (vz - v.z), -230, 260)
+            local hold = cap(d * 9 - flat(v) * 5.5, 310)
+            if tilt > 8 or d:Length() > 6 or flat(v):Length() > 25 then
+                c.recovery = t + 0.36
+            end
+            motors(c, clamp(vertical, -g * 0.86, 610), hold, vector_origin)
+            return
+        end
+    end
+    local u = t - c.release
+    if u < r.brake then
+        c.yawDrift = max(c.yawDrift, abs(math.AngleDifference(r.heading, b:GetAngles().y)))
+    end
+    local lean = vector_origin
+    local side, aZ
+    if not c.final and u < r.total then
+        local ref, vel, acc = sample(r, u)
+        if c.divert then
+            ref = ref + (c.goal - r.finish) * blend((u - r.top) / max(0.4, r.brake - r.top))
+        end
+        local posErr = ref - (p - Z * groundOffset)
+        local dv = vel - v
+        local errorXY = flat(posErr)
+        local errorVel = flat(dv)
+        local motion = flat(b:GetUp()):Dot(r.dir)
+        local pitch = math.deg(math.asin(clamp(motion, -1, 1)))
+        c.fwd = max(c.fwd, pitch)
+        c.reverse = min(c.reverse, pitch)
+        c.miss = max(c.miss, errorXY:Length())
+        c.cross = abs(errorXY.x * r.dir.y - errorXY.y * r.dir.x)
+        c.maxCross = max(c.maxCross, c.cross)
+        if c.cross > 18 or errorVel:Length() > 80 or abs(dv.z) > 105 then
+            c.recovery = t + 0.55
+        end
+        local phaseName = u < r.burn and (u < r.delay - r.width and "BOOST" or "PITCH")
+            or u < r.turnAt and "COAST"
+            or u < r.brake and "FLIP"
+            or "BRAKE"
+        change(c, phaseName)
+        local free = u >= r.burn + r.cut and u < r.brake - r.light
+        local gain = free and 1 or 1.35
+        local adjust = cap(errorXY * (5.2 * gain) + errorVel * (3.9 * gain), free and 315 or 485)
+        if free and errorXY:Length() < 3 and errorVel:Length() < 4 then
+            adjust = vector_origin
+        end
+        side = flat(acc) + adjust
+        aZ = acc.z + clamp(posErr.z * 5.2 + dv.z * 4.2, free and -125 or -460, 550)
+        local angle = attitude(r, u)
+        lean = r.dir * math.tan(angle) + cap(adjust * 0.00042, 0.13)
+        if groundClear > 78 and u < r.top then
+            gear(c, false)
+        end
+        -- Open the legs as the landing burn arrests the descent, leaving
+        -- the full mechanical stroke plus a margin before ground contact.
+        local stroke = clamp((r.total - r.brake) * 0.46, 0.06, max(0.06, r.total - r.brake - 0.74))
+        if u > r.brake + stroke then
+            gear(c, true)
+        end
+        -- A shove near the end of the arc may leave too little room for
+        -- the reference profile. Switch to a controlled capture of the pad.
+        if u > r.top and (h < 67 or h < min(v.z, 0) ^ 2 / 2900 + 55) then
+            c.final = true
+        end
+    else
+        c.final = true
+    end
+    if u > r.top and t > c.lastCheck and h > 28 and phase ~= "SETTLE" then
+        c.lastCheck = t + 0.26
+        local safe = landing(c, c.goal.x, c.goal.y, c.goal.z + max(180, h + 80))
+        if not safe or abs(safe.z - c.goal.z) > 8 then
+            local alt = nearby(c, c.request, 900)
+            if alt then
+                c.goal = alt
+                c.shift = flat(alt - c.request):Length()
+                note(c, "DIVERTING TO SAFE SITE")
+            else
+                c.goal = c.start
+                c.request = c.start
+                note(c, "RETURN TO LAUNCH")
+            end
+            c.divert = true
+            q = flat(c.goal - p)
+            distance = q:Length()
+            h = z - c.goal.z
+            if (flat(c.goal - c.arc.finish)):Length() > 385 or abs(c.goal.z - c.arc.finish.z) > 140 or h < 190 then
+                c.final = true
+            end
+        end
+    end
+    if c.final and phase ~= "SETTLE" then
+        gear(c, true)
+        local lateral = flat(v)
+        local slow = distance < 38 and lateral:Length() < 62
+        local aimed = -min(495, sqrt(max(h - 48, 0) * 1870) + 65)
+        if h < 90 then
+            aimed = -clamp(h * 1.52 + 5, 5, 135)
+        end
+        if not slow then
+            aimed = max(aimed, clamp((155 - h) * 2.1, -270, 212))
+        end
+        aZ = clamp((aimed - v.z) * 10, -g, 1650)
+        local speed = min(575, max(40, sqrt(358 * distance) - 47))
+        side = cap((cap(q * 1.8, speed) - lateral) * 3.65, 280)
+        if h < 36 and slow then
+            side = cap((q * 2 - lateral) * 4, 70)
+        end
+        if h > 94 and not slow then
+            lean = cap(side * 0.00088, 0.23)
+        else
+            lean = vector_origin
+        end
+        change(c, slow and h < 100 and v.z > -92 and "LAND" or "CAPTURE")
+    end
+    phase = c.phase
+    if c.down and c.final and h < 110 and abs(v.z) < 155 and tilt < 14 then
+        touchGear(c)
+    end
+    if
+        phase == "LAND"
+        and #c.pads == 4
+        and h < 8
+        and abs(v.z) < 13
+        and tilt < 5
+        and flat(v):Length() < 14
+        and (contact(c) or (h < 2 and t - c.clock > 3.5 and abs(v.z) < 2))
+    then
+        local support = g * (c.baseMass + padMass * 4) / (4 * c.mainMax)
+        c.touchPower = min(c.thrust, support * 0.98)
+        change(c, "SETTLE")
+        settle(c, t)
+    elseif phase == "SETTLE" then
+        settle(c, t)
+        if t - c.clock > 1 then
+            if h < 7 and abs(v.z) < 13 and tilt < 6 then
+                c.completed = true
+                c.error = distance
+                change(c, "READY")
+                note(c, "LANDED  /  READY")
+                if c.yawDrift then
+                    report(string.format("HEADING maxError=%.2f", c.yawDrift))
+                end
+                report(
+                    string.format(
+                        "ARC forward=%.1f retro=%.1f peakError=%.1f cross=%.1f",
+                        c.fwd,
+                        c.reverse,
+                        c.miss,
+                        c.maxCross
+                    )
+                )
+                report(
+                    string.format(
+                        "LANDED xy=%.2f targetZ=%.1f tilt=%.2f maxTilt=%.2f height=%.1f time=%.2f",
+                        distance,
+                        c.goal.z,
+                        tilt,
+                        c.maxTilt,
+                        c.maxH,
+                        c.airtime
+                    )
+                )
+                c.request = nil
+            else
+                c.touchTime = nil
+                change(c, "LAND")
+            end
+        end
+    else
+        motors(c, aZ, side, lean)
+    end
+    if c.testing and t > (c.nextLog or 0) then
+        c.nextLog = t + 0.12
+        report(
+            string.format(
+                "t%.2f z%.1f vz%.1f dist%.1f vxy%.1f ang%s power%.2f",
+                c.airtime,
+                h,
+                v.z,
+                distance,
+                flat(v):Length(),
+                tostring(b:GetAngles()),
+                c.thrust
+            )
+        )
+    end
+end
+hook.Add("Tick", "VOne.Physics", function()
+    local c = V.ship
+    if not c then
+        return
+    end
+    local ok, err = pcall(tick, c, CurTime())
+    if not ok then
+        report("ERROR " .. tostring(err))
+        ErrorNoHalt("[Vector One] " .. tostring(err) .. "\n")
+        off(c)
+        if IsValid(c.body) then
+            change(c, "FAULT")
+        else
+            V.remove()
+        end
+    end
+end)
+
+-- The only two messages from the cockpit are a map selection and launch.
+util.AddNetworkString("VOne.Pick")
+util.AddNetworkString("VOne.Go")
+local function pilot(p)
+    local c = V.ship
+    if
+        not c
+        or c.testing
+        or not IsValid(c.seat)
+        or c.owner ~= p
+        or c.seat:GetDriver() ~= p
+        or c.phase ~= "READY"
+    then
+        return
+    end
+    return c
+end
+net.Receive("VOne.Pick", function(_, p)
+    local c = pilot(p)
+    if not c or not IsValid(c.body) then
+        return
+    end
+    if (c.nextPick or 0) > CurTime() then
+        c.planned = false
+        c.request = nil
+        note(c, "SELECT AGAIN")
+        return
+    end
+    c.nextPick = CurTime() + 0.15
+    local x, y = net.ReadInt(16), net.ReadInt(16)
+    V.plan(c, Vector(x, y, 0))
+end)
+net.Receive("VOne.Go", function(_, p)
+    local c = pilot(p)
+    if c and IsValid(c.body) then
+        V.start(c)
+    end
+end)
+-- Flight events on one continuous rail. Each gate is reached by the real
+-- autopilot. A delayed release, a diversion or a bounce cannot rewind it.
+local function journey(c, t)
+    local mode, r = c.phase, c.arc
+    if c.completed then
+        return 6
+    end
+    if mode == "COUNT" or not r then
+        return 0
+    end
+    if mode == "READY" then
+        return 0
+    end
+    if mode == "SETTLE" then
+        return 5.985
+    end
+    if mode == "FAULT" then
+        return c.progress or 0
+    end
+    local u = c.release and t - c.release or 0
+    local turn = r.turnAt
+    local function between(k, lo, hi)
+        return k + clamp((u - lo) / (hi - lo), 0, 0.995)
+    end
+    if mode == "LIFT" then
+        return min(0.99, c.airtime / r.liftTime)
+    elseif mode == "BOOST" or mode == "PITCH" then
+        return between(1, 0, r.burn)
+    elseif mode == "COAST" then
+        return between(2, r.burn, turn)
+    elseif mode == "FLIP" then
+        return between(3, turn, r.brake)
+    elseif mode == "BRAKE" then
+        return between(4, r.brake, r.total)
+    elseif mode == "LAND" or mode == "CAPTURE" then
+        local d = c.body:GetPos() - c.goal
+        local gap = max(0, d.z - groundOffset, flat(d):Length())
+        return 6 - clamp(math.log(1 + gap / 3.3) / math.log(1 + 76 / 3.3), 0.035, 1)
+    end
+    return c.progress or 0
+end
+local function state()
+    local c = V.ship
+    if not c or not IsValid(c.body) then
+        return
+    end
+    local b = c.body
+    local p = b:GetPos()
+    local h = downRay(c, p)
+    local phase = c.phase
+    local alt = max(p.z - groundOffset - h.HitPos.z, 0)
+    local range = flat(p - c.goal):Length()
+    local eta = 0
+    if phase == "COUNT" then
+        eta = max(0, c.launchAt - CurTime())
+    elseif c.arc and phase ~= "READY" and phase ~= "FAULT" and phase ~= "SETTLE" then
+        local time = c.release and CurTime() - c.release or min(0, c.airtime - c.arc.liftTime)
+        local gap = max(0, p.z - groundOffset - c.goal.z)
+        local remaining = math.log(1 + min(gap, 76) / 3.3) * 0.59
+        eta = c.final and max(remaining + max(gap - 76, 0) / 360, range / 240) or max(0, c.arc.total - time) + 1.88
+    end
+    b:SetNWBool("v1_trim", (c.recovery or 0) > CurTime())
+    b:SetNWFloat("v1_cross", c.cross or 0)
+    b:SetNWFloat("v1_yaw", b:GetAngles().y % 360)
+    b:SetNWFloat("v1_heading", (c.arc and c.arc.heading or 0) % 360)
+    b:SetNWFloat("v1_alt", alt)
+    b:SetNWFloat("v1_power", c.thrust)
+    for i = 1, 8 do
+        local jet = c.jets[i]
+        local level = 0
+        if IsValid(jet) then
+            level = jet.lastValue or 0
+            if i >= 5 and abs(jet.v1pulse or 0) > abs(level) then
+                level = jet.v1pulse
+            end
+            jet.v1pulse = 0
+        end
+        if phase == "READY" or phase == "FAULT" or phase == "COUNT" then
+            level = 0
+        end
+        if i <= 4 then
+            b:SetNWFloat("v1_main" .. i, math.Round(max(0, level) * 256) / 256)
+        else
+            b:SetNWFloat("v1_rcs" .. i, math.Round(level * 256) / 256)
+        end
+    end
+    b:SetNWFloat("v1_peak", (c.peak or c.start.z) - c.start.z)
+    local score = journey(c, CurTime())
+    c.progress = max(c.progress or 0, score)
+    b:SetNWFloat("v1_progress", c.progress)
+    if phase == "SETTLE" then
+        c.touchTime = c.touchTime or c.airtime
+    end
+    b:SetNWString("v1_timeline", timeline.encode(c, eta))
+    b:SetNWFloat("v1_airtime", c.touchTime or c.airtime or 0)
+    b:SetNWFloat("v1_time", eta)
+    b:SetNWVector("v1_goal", c.goal)
+    b:SetNWVector("v1_wanted", c.request or c.goal)
+    b:SetNWVector("v1_start", c.start)
+    b:SetNWBool("v1_planned", c.planned or false)
+    b:SetNWBool("v1_chosen", c.request ~= nil)
+    b:SetNWBool("v1_test", c.testing or false)
+    b:SetNWString("v1_msg", c.message or "")
+    b:SetNWInt("v1_trip", c.flight)
+    b:SetNWInt("v1_count", phase == "COUNT" and math.ceil(eta) or 0)
+    local count = 0
+    for _, j in ipairs(c.jets) do
+        if IsValid(j) then
+            count = count + 1
+        end
+    end
+    b:SetNWInt("v1_jets", count)
+end
+timer.Create("VOne.Telemetry", 0.08, 0, state)
+hook.Add("PlayerUse", "VOne.Board", function(_, e)
+    local c = V.ship
+    if not c or not IsValid(c.body) or not IsValid(c.seat) then
+        return
+    end
+    if e == c.body or e == c.seat or e:GetNWBool("v1_part") then
+        return false
+    end
+end)
+hook.Add("KeyPress", "VOne.Board", function(p, k)
+    local c = V.ship
+    if k ~= IN_USE or not c or c.testing or c.owner ~= p or c.phase ~= "READY" or p:InVehicle() then
+        return
+    end
+    if not IsValid(c.body) or not IsValid(c.seat) or IsValid(c.seat:GetDriver()) then
+        return
+    end
+    if (c.seatDelay or 0) > CurTime() then
+        return
+    end
+    local d = c.body:GetPos() + Z * 26 - p:EyePos()
+    if d:Length() < 165 and p:GetAimVector():Dot(d:GetNormalized()) > 0.38 then
+        c.seatDelay = CurTime() + 0.75
+        timer.Simple(0, function()
+            if V.ship == c and IsValid(c.seat) and IsValid(p) and not p:InVehicle() and c.phase == "READY" then
+                p:EnterVehicle(c.seat)
+            end
+        end)
+    end
+end)
+hook.Add("PlayerLeaveVehicle", "VOne.Exit", function(p, s)
+    local c = V.ship
+    if not c or s ~= c.seat or not IsValid(c.body) then
+        return
+    end
+    c.seatDelay = CurTime() + 0.8
+    if c.phase ~= "READY" and c.phase ~= "COUNT" then
+        return
+    end
+    for i = 0, 7 do
+        local d = Angle(0, i * 45, 0):Forward()
+        local q = c.body:GetPos() + d * 135 + Z * 45
+        local tr = util.TraceHull({
+            start = q,
+            endpos = q - Z * 140,
+            mins = Vector(-17, -17, 0),
+            maxs = Vector(17, 17, 73),
+            filter = p,
+        })
+        if tr.HitWorld and not tr.StartSolid and tr.HitNormal.z > 0.94 then
+            local pt = tr.HitPos
+            timer.Simple(0, function()
+                if IsValid(p) and not p:InVehicle() then
+                    p:SetPos(pt + Z * 2)
+                end
+            end)
+            break
+        end
+    end
+end)
+local function summon(p)
+    if not IsValid(p) or p:InVehicle() then
+        return
+    end
+    if V.ship and V.ship.testing then
+        p:ChatPrint("Vector One • Flight test in progress")
+        return
+    end
+    if V.ship and V.ship.phase ~= "READY" and V.ship.phase ~= "FAULT" then
+        return
+    end
+    if not scripted_ents.GetStored("gmod_wire_thruster") then
+        p:ChatPrint("Vector One • Install and enable Wiremod, then reload the map")
+        return
+    end
+    local aim = flat(p:GetAimVector()):GetNormalized()
+    if aim:IsZero() then
+        aim = X
+    end
+    local here = p:GetPos() + aim * 240
+    local pt = nearby(V.ship or { parts = {} }, here, 360)
+    if not pt or (pt.z - p:GetPos().z) > 78 or (pt - p:GetPos()):Length() > 630 then
+        p:ChatPrint("Vector One • Move to level ground under open sky and try !v1 again")
+        return
+    end
+    V.remove()
+    local ok, err = pcall(V.spawn, p, pt, false)
+    if not ok then
+        ErrorNoHalt("[Vector One] " .. tostring(err) .. "\n")
+        p:ChatPrint("Vector One • Assembly failed. Check Wiremod and the console.")
+        return
+    end
+    p:ChatPrint("Vector One • Approach the capsule and press E")
+end
+concommand.Add("vone_spawn", summon)
+hook.Add("PlayerSay", "VOne.Chat", function(p, str)
+    if string.Trim(str):lower() == "!v1" then
+        summon(p)
+        return ""
+    end
+end)
+concommand.Add("vone_remove", function(p)
+    local c = V.ship
+    if
+        c
+        and p == c.owner
+        and not c.testing
+        and not p:InVehicle()
+        and (c.phase == "READY" or c.phase == "FAULT")
+    then
+        V.remove()
+    end
+end)
+hook.Add("PreCleanupMap", "VOne.Clear", function()
+    V.remove()
+end)
+hook.Add("PhysgunPickup", "VOne.Lock", function(_, e)
+    local c = V.ship
+    if c and (e == c.seat or e:GetNWBool("v1_part")) then
+        return false
+    end
+end)
+report("Controller loaded")
