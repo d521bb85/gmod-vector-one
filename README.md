@@ -1,32 +1,32 @@
 # Vector One
 
-A single-seat lander for Garry's Mod. Choose a landing site on the cockpit map. Eight Wiremod thrusters turn the vehicle during liftoff, fly a ballistic arc and brake for a vertical landing.
+A single-seat ballistic lander for Garry's Mod. Choose a point on the terrain, confirm the route and fly. Eight Wiremod thrusters handle liftoff, steering, the flip and a powered vertical landing.
 
-![Vector One on gm_construct with the landing gear folded and all four main engines firing](docs/images/ascent.jpg)
+![Vector One with its landing gear extended on gm_construct](docs/images/lander.jpg)
 
 ## Install
 
 1. Enable [Wiremod](https://steamcommunity.com/sharedfiles/filedetails/?id=160250458).
 2. Extract [vector_one.zip](https://github.com/d521bb85/gmod-vector-one/releases/latest/download/vector_one.zip) into `garrysmod/addons/`. Check for `addons/vector_one/lua/autorun/vector_one.lua`.
-3. Start **single-player Sandbox** on any map and find a dry, level area. Leave room overhead for the flight.
+3. Start **single-player Sandbox** on a map with dry, level ground and open sky. Type `!v1` in chat, approach the capsule and press **E** to board.
 
 ## Fly
 
 | Control | Action |
 | --- | --- |
-| `!v1` in chat | Spawn or replace the lander near your position. |
-| **E** | Board near the capsule or exit after landing. |
-| **Map** | Hover to preview distance. Click to select a landing site. The white marker shows the accepted site. An amber cross marks a displaced request. |
-| **Right click** | Center the map on the pointer. |
-| **Map buttons** | Switch terrain view, center on vehicle, zoom out or zoom in. |
-| **LAUNCH** beside the map | Start the three-second countdown. If the panel says **SITE CHANGED**, check the new marker and confirm again. |
-| **HUD** below the map | Toggle the windscreen instruments. |
+| Left click on the terrain | Request a landing point. White marks the accepted site. An amber target shows the original request when the computer finds a nearby alternative. |
+| Right click on the terrain | Center the chart on the pointer. |
+| **+** / **−** / crosshair | Zoom or center on the selected site. With no selection, center on the vehicle. |
+| **Launch** | Confirm the white marker. The server checks clearance again at the end of the three-second countdown. |
+| **Cancel** | Stop the countdown and return to the selected route. |
 | **Left Alt** + mouse | Look around the cabin. Release to use the console. |
+| **Next Flight** | Close the landing report and plan another flight. |
+| **E** after landing | Exit. Use `!v1` to replace the vehicle or `vone_remove` in the console to remove it. |
 
-![Pilot view during ascent with the map and timeline on one left-mounted console](docs/images/cockpit.jpg)
+![Cockpit view with the flight profile and windscreen instruments](docs/images/cockpit.jpg)
 
-The map opens centered on the lander. A hangar may have enough room to park but too little clearance for flight. For **LOW CEILING**, move outside and use `!v1` again. For **NO CLEAR ARC**, try a closer destination or a different direction.
+The autopilot flies the entire route. During approach the console switches to a top-down view of the landing error. The target can move if the original spot becomes blocked.
 
-The autopilot can divert around an occupied landing site. Wait for **LAUNCH** to return before planning another flight. Use `vone_remove` in the console while outside an idle or faulted vehicle.
+For **Site changed**, check the white marker and confirm again. For **Low ceiling**, go outside and use `!v1`. For **No clear arc**, try a closer point or another direction. The planner needs room for one continuous arc. A hardware fault can cut power.
 
-[Flight control and rendering](docs/design.md) · [Development and tests](CONTRIBUTING.md) · [MIT license](LICENSE)
+[How it works](docs/design.md) · [Flight tests](docs/testing.md) · [Development](CONTRIBUTING.md) · [MIT license](LICENSE)

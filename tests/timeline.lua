@@ -35,7 +35,13 @@ local function test(fps)
         assert(gate ~= 4 and gate ~= 5)
     end
     assert(gate == 6 and s.value > 5.19)
-    step("5:flight:59850:9:3", 1 / fps)
+    c.phase, c.progress, c.touchTime = "SETTLE", 6, 9
+    for _ = 1, fps do
+        step(timeline.encode(c, 0), 1 / fps)
+    end
+    assert(gate == 7, "touchdown should light before the landing report")
+    -- A rebound can require capture again without erasing touchdown.
+
     step("5:flight:54100:10:3", 1 / fps)
     step("5:done:60000:12:3", 1 / fps)
     for _ = 1, 2 * fps do

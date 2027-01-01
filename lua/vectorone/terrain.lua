@@ -25,7 +25,7 @@ function terrain.bounds()
     local y0, y1 = axis(low and low.y, high and high.y)
     local z0, z1 = axis(low and low.z, high and high.z)
     local box = { low = Vector(x0, y0, z0), high = Vector(x1, y1, z1) }
-    box.span = max(y1 - y0, (x1 - x0) * 510 / 736, 360)
+    box.span = max(y1 - y0, (x1 - x0) * 408 / 1008, 360)
     if low and high and high.z - low.z > 128 then
         cached = box
     end
@@ -69,6 +69,38 @@ function terrain.column(s, x, y, mask, filter)
         end
     end
     return t, s.top
+end
+
+-- On the first view only, fit a coarse sample of usable terrain to the wide
+-- display. Preserve the full zoom range and keep the vehicle inside the crop.
+function terrain.frame(s, aspect, mask)
+    local p = s.origin
+    local x0, x1, y0, y1 = p.x, p.x, p.y, p.y
+    local step = s.span / 16
+    for j = -8, 8 do
+        for i = -math.floor(8 * aspect), math.floor(8 * aspect) do
+            local x, y = p.x + i * step, p.y + j * step
+            if terrain.contains(x, y) then
+                local tr = terrain.column(s, x, y, mask)
+                if tr.HitWorld and not tr.HitSky and not tr.StartSolid then
+                    x0, x1 = min(x0, x), max(x1, x)
+                    y0, y1 = min(y0, y), max(y1, y)
+                end
+            end
+        end
+    end
+    local height, width = y1 - y0, x1 - x0
+    if max(height, width / aspect) < 2 * step then
+        return p.x, p.y, s.span
+    end
+    -- A tall play area can leave most of the wide screen blank. Frame
+    -- the local terrain across the width, keeping the ship clear of edges.
+    local span = min(s.box.span, max(4 * step, (width + 2 * step) / aspect, 360))
+    local y = (y0 + y1) * 0.5
+    if height > span then
+        y = clamp(p.y, y0 + span * 0.42, y1 - span * 0.42)
+    end
+    return (x0 + x1) * 0.5, y, span
 end
 
 -- Try the usual arc first, then higher options for obstructions. If a

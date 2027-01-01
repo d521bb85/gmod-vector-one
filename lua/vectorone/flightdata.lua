@@ -1,0 +1,98 @@
+-- A shared wire format for the flight profile and immutable landing result.
+-- Signal distances use Source units. Report distances use the indicated SI units.
+local data = { apex = 16, brake = 26, last = 32 }
+local clamp = math.Clamp
+-- Sample the accepted trajectory only when it changes. The 33 normalized
+-- pairs fit in one network string. Retain the apex and brake events exactly.
+function data.chart(c, sample)
+    local r = c.arc
+    if not r then
+        return ""
+    end
+    if r.chart then
+        return r.chart
+    end
+    local low = math.min(c.start.z, r.finish.z)
+    local points = {}
+    local function point(t)
+        local p = sample(r, t)
+        local x = clamp((p - c.start):Length2D() / r.d, 0, 1)
+        local y = clamp((p.z - low) / (r.peak - low), 0, 1)
+        points[#points + 1] = string.format("%02d%03d", math.floor(99 * x + 0.5), math.floor(999 * y + 0.5))
+    end
+    for i = 0, data.apex do
+        point(r.top * i / data.apex)
+    end
+    for i = 1, data.brake - data.apex do
+        point(r.top + (r.brake - r.top) * i / (data.brake - data.apex))
+    end
+    for i = 1, data.last - data.brake do
+        point(r.brake + (r.total - r.brake) * i / (data.last - data.brake))
+    end
+    r.chart = table.concat(points)
+    return r.chart
+end
+
+function data.path(cache, packet)
+    if packet == cache.packet then
+        return cache.points
+    end
+    if #packet ~= (data.last + 1) * 5 or packet:find("%D") then
+        return nil
+    end
+    local points = {}
+    for i = 0, data.last do
+        local k = i * 5 + 1
+        points[i] = { x = tonumber(packet:sub(k, k + 1)) / 99, y = tonumber(packet:sub(k + 2, k + 4)) / 999 }
+    end
+    cache.packet, cache.points = packet, points
+    return points
+end
+data.labels = {
+    "FLIGHT TIME",
+    "GROUND TRACK",
+    "APEX RISE",
+    "TOP SPEED",
+    "MAX TILT",
+    "MAX CROSS TRACK",
+    "TOUCHDOWN V/S",
+    "FINAL OFFSET",
+}
+data.units = { "s", "m", "m", "m/s", "°", "m", "m/s", "cm" }
+function data.result(c, distance)
+    local result = c.message == "RETURN TO LAUNCH" and "RETURNED"
+        or (c.divert or (c.shift or 0) > 5) and "ADJUSTED"
+        or "NOMINAL"
+    return string.format(
+        "%d %s %.2f %.1f %.1f %.1f %.1f %.2f %.2f %.1f",
+        c.flight,
+        result,
+        c.touchTime or c.airtime,
+        (c.trackLength or 0) * 0.0254,
+        c.maxH * 0.0254,
+        (c.maxSpeed or 0) * 0.0254,
+        c.maxTilt,
+        (c.maxCross or 0) * 0.0254,
+        (c.touchSpeed or 0) * 0.0254,
+        distance * 2.54
+    )
+end
+function data.decode(packet)
+    local values = {}
+    for token in packet:gmatch("%S+") do
+        values[#values + 1] = token
+    end
+    if #values ~= #data.labels + 2 or not tonumber(values[1]) then
+        return
+    end
+    if values[2] ~= "NOMINAL" and values[2] ~= "RETURNED" and values[2] ~= "ADJUSTED" then
+        return
+    end
+    for i = 3, #values do
+        if not tonumber(values[i]) then
+            return
+        end
+    end
+    return values
+end
+return data

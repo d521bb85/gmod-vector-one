@@ -26,13 +26,13 @@ Use the inner `garrysmod` directory that contains `addons`. The installer refuse
 1. Run `format`, `check` and `package`. GitHub Actions also checks pushes and pull requests on Linux.
 2. Run a single-player Sandbox session with Wiremod enabled. Try `gm_construct`, the low ground on `gm_flatgrass`, and a Workshop map with uneven terrain. Spawn with `!v1`, board with **E**, select a level site and launch. Try a short hop, a turn close to 180 degrees and a change of elevation.
 3. Check that the gear retracts before pitch-over and that the vehicle takes off without a hover. Verify the markers advance through touchdown once and a second launch resets them.
-4. Check the hatch from the side. Use Left Alt to inspect the footwell. Inspect the left wall mount and check the bezel alignment. Try the layer, center, zoom and HUD buttons. Select a site near each edge of the chart. Check that the timeline replaces the launch controls during flight.
-5. Test an obstructed destination and a course disturbance. Check the site marker, recovery message and timeline. Look away from the screen and back while the craft is recovering.
+4. Check the hatch from the side. Use Left Alt to inspect the footwell. Inspect the left wall mount and check the bezel alignment. Try zoom, centering and right-click panning. Select a site near each edge of the chart. Test Cancel, rapid clicks and a second countdown. Verify that the arm retracts during liftoff and returns for the report. Try Next Flight and inspect the new terrain chart.
+5. Test an obstructed destination and a course disturbance. Check the site marker, recovery message and timeline. Block the site during countdown and verify that the launch stops. Repeat in coast and check the new touchdown point. Look away from the screen and back while the craft is recovering.
 6. Exit and use `vone_remove`. Check that the seat, invisible physics parts, jets and foot plates disappear. Test map cleanup.
 
 For diagnostics set `vone_log 1` in the console. Flight events go to `garrysmod/data/vectorone/flight.txt`. Set `vone_log 0` to stop recording. Leave logs, captures, game files and generated packages out of commits.
 
-The [Lua tests](tests/run.lua) substitute a flat map and small engine stubs. They exercise startup, assembly rollback, planning, countdown checks, map bounds, terrain queries, ceiling limits and the trajectory solver. [Timeline tests](tests/timeline.lua) cover five frame rates, stale samples, missing updates, skipped events, faults and consecutive launches. In-game testing covers what these stubs cannot reproduce, including constraint compliance, Wiremod thrust, live rendering and moving obstacles.
+The [Lua tests](tests/run.lua) substitute a flat map and small engine stubs. They exercise startup, assembly rollback, planning, countdown checks, map bounds, terrain queries, ceiling limits and the trajectory solver. [Timeline tests](tests/timeline.lua) cover five frame rates, stale samples, missing updates, skipped events, faults and consecutive launches. [Cockpit tests](tests/cockpit.lua) run the client input and drawing hooks with a simulated camera. [In-game testing](docs/testing.md) covers what these stubs cannot reproduce, including constraint compliance, Wiremod thrust, live rendering and moving obstacles.
 
 ## Release
 

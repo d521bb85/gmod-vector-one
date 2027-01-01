@@ -11,6 +11,6 @@ read_globals = {
     "math.AngleDifference", "math.Approach", "math.Clamp", "math.Round",
     "Matrix", "Mesh", "mesh", "MOUSE_LEFT", "MOUSE_RIGHT", "MOVETYPE_NONE", "net", "NULL",
     "physenv", "RealFrameTime", "RealTime", "render", "RENDERMODE_TRANSALPHA", "ScrH",
-    "scripted_ents", "ScrW", "SERVER", "SIMPLE_USE", "string.Trim", "surface", "timer",
+    "scripted_ents", "ScrW", "SERVER", "SIMPLE_USE", "string.Trim", "surface", "SysTime", "timer",
     "util", "Vector", "vector_origin", "vgui"
 }

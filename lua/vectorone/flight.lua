@@ -299,7 +299,19 @@ local function landing(c, x, y, top, survey, spawn)
         t = downRay(c, Vector(x, y, top))
     end
     if not dry(t) then
-        return
+        if
+            bit.band(t.Contents or 0, CONTENTS_WATER) ~= 0
+            or bit.band(util.PointContents(t.HitPos + Z * 2), CONTENTS_WATER) ~= 0
+        then
+            return nil, "WATER AT TARGET"
+        end
+        if not t.HitWorld or t.StartSolid then
+            return nil, "SITE OBSTRUCTED"
+        end
+        if t.HitNormal.z <= 0.991 then
+            return nil, "SLOPE TOO STEEP"
+        end
+        return nil, "NO SOLID GROUND"
     end
     local p = t.HitPos
     if spawn then
@@ -323,7 +335,7 @@ local function landing(c, x, y, top, survey, spawn)
         mask = mask,
     })
     if h.StartSolid or h.Hit then
-        return
+        return nil, "APPROACH BLOCKED"
     end
     local zmin, zmax = p.z, p.z
     for i = 0, 15 do
@@ -335,13 +347,13 @@ local function landing(c, x, y, top, survey, spawn)
         end
         zmin, zmax = min(zmin, tr.HitPos.z), max(zmax, tr.HitPos.z)
         if zmax - zmin > 3.5 then
-            return
+            return nil, "UNEVEN GROUND"
         end
     end
     return Vector(x, y, zmax)
 end
 local function nearby(c, at, radius, top, spawn)
-    local survey, parking
+    local survey, parking, reason
     if not top then
         local origin = IsValid(c.body) and c.body:GetPos() or at + Z * 56
         survey = terrain.survey(origin)
@@ -350,7 +362,10 @@ local function nearby(c, at, radius, top, spawn)
         local count = max(1, math.ceil(d * 0.145))
         for i = 0, count - 1 do
             local a = 2 * math.pi * i / count
-            local p = landing(c, at.x + d * math.cos(a), at.y + d * math.sin(a), top, survey, spawn)
+            local p, why = landing(c, at.x + d * math.cos(a), at.y + d * math.sin(a), top, survey, spawn)
+            if d == 0 then
+                reason = why
+            end
             if p then
                 if not spawn or terrain.ceiling(p + Z * 56) - p.z >= 900 then
                     return p
@@ -359,7 +374,7 @@ local function nearby(c, at, radius, top, spawn)
             end
         end
     end
-    return parking
+    return parking, reason
 end
 V.nearby = nearby
 -- Use the player's floor rather than the topmost roof at the same XY.
@@ -480,6 +495,7 @@ local function fitArc(c, start, goal, peak, initial, entry)
 end
 local function prepare(c, point)
     c.planned = false
+    c.report = nil
     c.request = nil
     c.arc = nil
     c.peak = nil
@@ -491,9 +507,9 @@ local function prepare(c, point)
         note(c, "LOW CEILING")
         return false
     end
-    local p = nearby(c, point, 720)
+    local p, reason = nearby(c, point, 720)
     if not p then
-        note(c, "NO SAFE LANDING SITE")
+        note(c, reason or "NO SAFE LANDING SITE")
         return false
     end
     local start = c.body:GetPos() - Z * groundOffset
@@ -559,8 +575,25 @@ local function healthy(c)
     end
     return true
 end
+local data = include("vectorone/flightdata.lua")
+
+function V.cancel(c, trip)
+    if c.phase ~= "COUNT" or trip ~= c.flight or CurTime() >= c.launchAt then
+        return
+    end
+    c.launchAt = nil
+    c.planned = c.request ~= nil and c.arc ~= nil
+    change(c, "READY")
+    note(c, c.shift > 5 and "ALTERNATE SITE" or "TRAJECTORY LOCKED")
+end
+
 function V.start(c)
     if not c.planned or c.phase ~= "READY" then
+        return
+    end
+    if IsValid(c.ph) and not c.ph:IsMotionEnabled() then
+        c.planned = false
+        note(c, "VEHICLE FROZEN")
         return
     end
     if not healthy(c) then
@@ -584,9 +617,18 @@ function V.start(c)
     c.planned = false
     c.maxTilt = 0
     c.maxH = 0
+    c.trackLength, c.maxSpeed = 0, 0
+    c.previous = nil
+    c.touchSpeed = nil
+    c.report = nil
     c.lastCheck = 0
     c.airtime = 0
     c.flight = c.flight + 1
+    -- Publish the trip before COUNT so a click on the first frame is valid.
+    c.body:SetNWInt("v1_trip", c.flight)
+    c.body:SetNWInt("v1_count", 3)
+    c.body:SetNWString("v1_report", "")
+    c.body:SetNWString("v1_chart", data.chart(c, sample))
     c.homeYaw = c.arc.initial
     c.spin = 0
     c.aborted = false
@@ -717,17 +759,35 @@ local function tick(c, t)
     for _, j in ipairs(c.jets) do
         if not IsValid(j) then
             off(c)
+            c.message = "THRUSTER LOST"
             change(c, "FAULT")
             return
         end
     end
+    -- Recover immediately if an impact lifts or pushes the craft off its
+    -- feet during the one-second stability check. Keep the same trip.
+    if phase == "SETTLE" and (h > 9 or v.z > 26 or v:Length2D() > 25 or tilt > 7) then
+        c.touchTime, c.touchSpeed = nil, nil
+        c.final = true
+        c.recovery = t + 0.8
+        change(c, "CAPTURE")
+        phase = c.phase
+    end
     c.airtime = t - c.lift
     c.maxTilt = max(c.maxTilt, tilt)
     c.maxH = max(c.maxH, z - c.start.z)
+    if phase ~= "SETTLE" then
+        c.trackLength = (c.trackLength or 0) + (p - (c.previous or p)):Length2D()
+        c.previous = p
+        c.maxSpeed = max(c.maxSpeed or 0, v:Length())
+    end
     local bounds = terrain.bounds()
     if tilt > 78 or c.airtime > 47 or p.z > bounds.high.z or p.z < bounds.low.z then
         off(c)
         gear(c, true)
+        c.message = tilt > 78 and "ATTITUDE LIMIT"
+            or c.airtime > 47 and "FLIGHT TIME LIMIT"
+            or "OUTSIDE MAP LIMITS"
         change(c, "FAULT")
         return
     end
@@ -749,6 +809,9 @@ local function tick(c, t)
         local aligned = err < 4 and abs(c.ph:GetAngleVelocity().z) < 24
         local clear = stowed and groundClear >= liftHeight and tilt < 5 and v.z > 65
         local depart = dt >= r.liftTime and aligned and clear and d:Length() < 27 and flat(v):Length() < 45
+        if d:Length() > 14 or flat(v):Length() > 64 or tilt > 6 then
+            c.recovery = t + 0.55
+        end
         local fail = dt > r.liftTime + 1.65
         -- A shove may delay stow or heading capture. Keep climbing, then
         -- refit from that height with the actual upward speed. No hover.
@@ -893,6 +956,9 @@ local function tick(c, t)
     if c.final and phase ~= "SETTLE" then
         gear(c, true)
         local lateral = flat(v)
+        if lateral:Length() > 95 and distance < 45 or tilt > 16 and h < 76 then
+            c.recovery = t + 0.55
+        end
         local slow = distance < 38 and lateral:Length() < 62
         local aimed = -min(495, sqrt(max(h - 48, 0) * 1870) + 65)
         if h < 90 then
@@ -929,14 +995,17 @@ local function tick(c, t)
     then
         local support = g * (c.baseMass + padMass * 4) / (4 * c.mainMax)
         c.touchPower = min(c.thrust, support * 0.98)
+        c.touchTime, c.touchSpeed = c.airtime, abs(v.z)
         change(c, "SETTLE")
         settle(c, t)
     elseif phase == "SETTLE" then
         settle(c, t)
         if t - c.clock > 1 then
-            if h < 7 and abs(v.z) < 13 and tilt < 6 then
+            if h < 7 and abs(v.z) < 13 and v:Length2D() < 14 and tilt < 6 then
                 c.completed = true
                 c.error = distance
+                -- Freeze measurements after stable contact. A bounce records a new contact.
+                c.report = data.result(c, distance)
                 change(c, "READY")
                 note(c, "LANDED  /  READY")
                 if c.yawDrift then
@@ -998,6 +1067,7 @@ hook.Add("Tick", "VOne.Physics", function()
         ErrorNoHalt("[Vector One] " .. tostring(err) .. "\n")
         off(c)
         if IsValid(c.body) then
+            c.message = "CONTROLLER FAULT"
             change(c, "FAULT")
         else
             V.remove()
@@ -1005,10 +1075,11 @@ hook.Add("Tick", "VOne.Physics", function()
     end
 end)
 
--- The only two messages from the cockpit are a map selection and launch.
+-- Only the seated owner can request a destination, start or cancel.
 util.AddNetworkString("VOne.Pick")
 util.AddNetworkString("VOne.Go")
-local function pilot(p)
+util.AddNetworkString("VOne.Cancel")
+local function pilot(p, phase)
     local c = V.ship
     if
         not c
@@ -1016,7 +1087,7 @@ local function pilot(p)
         or not IsValid(c.seat)
         or c.owner ~= p
         or c.seat:GetDriver() ~= p
-        or c.phase ~= "READY"
+        or c.phase ~= (phase or "READY")
     then
         return
     end
@@ -1027,20 +1098,46 @@ net.Receive("VOne.Pick", function(_, p)
     if not c or not IsValid(c.body) then
         return
     end
-    if (c.nextPick or 0) > CurTime() then
-        c.planned = false
-        c.request = nil
-        note(c, "SELECT AGAIN")
+    local point = Vector(net.ReadInt(16), net.ReadInt(16), 0)
+    local wait = (c.nextPick or 0) - CurTime()
+    -- A double click should leave the last mark selected. Never permit a
+    -- launch against an earlier mark while the most recent request waits.
+    if wait > 0 then
+        c.planned, c.request, c.report = false, nil, nil
+        c.message = "PLOTTING ROUTE"
+        if c.queued then
+            c.queued.point = point
+            return
+        end
+        local pending = { point = point }
+        c.queued = pending
+        timer.Simple(wait, function()
+            -- A delayed timer must never consume the next burst of clicks.
+            if c.queued ~= pending then
+                return
+            end
+            c.queued = nil
+            if IsValid(p) and pilot(p) == c and IsValid(c.body) then
+                c.nextPick = CurTime() + 0.15
+                V.plan(c, pending.point)
+            end
+        end)
         return
     end
+    c.queued = nil
     c.nextPick = CurTime() + 0.15
-    local x, y = net.ReadInt(16), net.ReadInt(16)
-    V.plan(c, Vector(x, y, 0))
+    V.plan(c, point)
 end)
 net.Receive("VOne.Go", function(_, p)
     local c = pilot(p)
     if c and IsValid(c.body) then
         V.start(c)
+    end
+end)
+net.Receive("VOne.Cancel", function(_, p)
+    local c = pilot(p, "COUNT")
+    if c and IsValid(c.body) then
+        V.cancel(c, net.ReadUInt(32))
     end
 end)
 -- Flight events on one continuous rail. Each gate is reached by the real
@@ -1057,7 +1154,8 @@ local function journey(c, t)
         return 0
     end
     if mode == "SETTLE" then
-        return 5.985
+        -- Touchdown is an event. The report still waits for stable contact.
+        return 6
     end
     if mode == "FAULT" then
         return c.progress or 0
@@ -1129,6 +1227,8 @@ local function state()
             b:SetNWFloat("v1_rcs" .. i, math.Round(level * 256) / 256)
         end
     end
+    b:SetNWString("v1_chart", data.chart(c, sample))
+    b:SetNWString("v1_report", c.report or "")
     b:SetNWFloat("v1_peak", (c.peak or c.start.z) - c.start.z)
     local score = journey(c, CurTime())
     c.progress = max(c.progress or 0, score)
@@ -1193,6 +1293,9 @@ hook.Add("PlayerLeaveVehicle", "VOne.Exit", function(p, s)
         return
     end
     c.seatDelay = CurTime() + 0.8
+    if c.phase == "COUNT" and not c.testing then
+        V.cancel(c, c.flight)
+    end
     if c.phase ~= "READY" and c.phase ~= "COUNT" then
         return
     end

@@ -44,7 +44,7 @@ assert(boot(true, "custom_valley", "sandbox", false) == "vectorone/structure.lua
 assert(boot(true, "gm_construct", "other", true) == "")
 assert(
     boot(true, "gm_construct", "sandbox", true)
-        == "self,vectorone/terrain.lua,vectorone/timeline.lua,vectorone/cockpit.lua,vectorone/structure.lua,vectorone/flight.lua"
+        == "self,vectorone/terrain.lua,vectorone/timeline.lua,vectorone/flightdata.lua,vectorone/cockpit.lua,vectorone/structure.lua,vectorone/flight.lua"
 )
 assert(boot(true, "gm_construct", "sandbox", false) == "vectorone/structure.lua,vectorone/cockpit.lua")
 print("Map, mode and realm guards passed.")
@@ -63,6 +63,15 @@ function V.__sub(a, b)
 end
 function V.__mul(a, k)
     return vec(a.x * k, a.y * k, a.z * k)
+end
+function V:Length2D()
+    return math.sqrt(self.x ^ 2 + self.y ^ 2)
+end
+function V:Dot(other)
+    return self.x * other.x + self.y * other.y + self.z * other.z
+end
+function V:LengthSqr()
+    return self:Dot(self)
 end
 function V:Length()
     return math.sqrt(self.x ^ 2 + self.y ^ 2 + self.z ^ 2)
@@ -156,6 +165,73 @@ assert(not traj.arc(zero, vec(1000, 0, 0), 100, 0, 140))
 print(count .. " reference trajectories and 7 upright climbs passed.")
 
 -- A flat test map with a switchable blockage in the vertical departure shaft.
+local data = loadIn(env, "vectorone/flightdata.lua")
+local approved, rejected = 0, 0
+for _, gravity in ipairs({ 300, 450, 600, 750, 900 }) do
+    g = gravity
+    for _, range in ipairs({ 161, 275, 640, 1275, 2250, 3750, 5715, 8100, 10900, 13600, 16000, 22000 }) do
+        for _, rise in ipairs({ -1500, -425, 0, 350, 1200, 2400 }) do
+            for _, degrees in ipairs({ -179, -130, -65, -5, 15, 82, 132, 180 }) do
+                local climb = traj.climbTime(degrees)
+                local z, entry = traj.liftProfile(climb, climb)
+                local a = math.rad(degrees)
+                local goal = vec(range * math.cos(a), range * math.sin(a), rise)
+                local peak = math.max(112, rise) + math.min(2940, math.max(522, 427 + range * 0.29))
+                local route = traj.arc(vec(0, 0, z), goal, peak, 0, entry)
+                if route then
+                    approved = approved + 1
+                    local packet = data.chart({ arc = route, start = zero }, traj.sample)
+                    assert(#packet == 165 and packet == data.chart({ arc = route, start = zero }, nil))
+                    local cache = {}
+                    local points = assert(data.path(cache, packet))
+                    assert(data.path(cache, packet) == points and not data.path(cache, "error"))
+                    close(points[data.apex].y, 1)
+                    close(points[data.last].x, 1)
+                    for i = 1, data.last do
+                        assert(points[i].x >= points[i - 1].x, "profile moved backwards")
+                        assert(points[i].y >= 0 and points[i].y <= 1)
+                    end
+                    local summit, v = traj.sample(route, route.top)
+                    close(summit.z, peak, 0.01)
+                    close(v.z, 0, 0.01)
+                    local final, vf = traj.sample(route, route.total)
+                    close((final - goal):Length2D(), 0, 0.01)
+                    close(vf:Length2D(), 0, 0.01)
+                    close(final.z, rise + 76, 0.01)
+                    close(vf.z, -135, 0.01)
+                else
+                    rejected = rejected + 1
+                end
+            end
+        end
+    end
+end
+g = 600
+assert(approved > 1200 and rejected > 0)
+print(approved .. " sampled arcs and " .. rejected .. " envelope rejections across 2,880 inputs.")
+local shot = {
+    flight = 9,
+    airtime = 11.8,
+    touchTime = 10.42,
+    maxH = 2350,
+    maxTilt = 54.1,
+    maxSpeed = 1570,
+    trackLength = 5700,
+    touchSpeed = 7,
+    maxCross = 19,
+}
+local values = data.decode(data.result(shot, 0.2))
+assert(
+    values[1] == "9"
+        and values[2] == "NOMINAL"
+        and values[3] == "10.42"
+        and values[9] == "0.18"
+        and values[10] == "0.5"
+)
+shot.divert = true
+assert(data.decode(data.result(shot, 1))[2] == "ADJUSTED")
+shot.message = "RETURN TO LAUNCH"
+assert(data.decode(data.result(shot, 1))[2] == "RETURNED" and not data.decode("9 RETURNED -"))
 local now, blocked, occupied = 0, false, false
 local callbacks = {}
 local ground, roof, stepped, water = 0, 12000, false, false
@@ -205,7 +281,12 @@ env.hook = {
         callbacks[id] = fn
     end,
 }
-env.net = { Receive = noop }
+local received = {}
+env.net = {
+    Receive = function(channel, fn)
+        received[channel] = fn
+    end,
+}
 env.timer = { Create = noop }
 env.concommand = { Add = noop }
 env.util = {
@@ -263,6 +344,7 @@ local body = {
         return { y = 0 }
     end,
     SetNWString = noop,
+    SetNWInt = noop,
 }
 local c = {
     parts = {},
@@ -288,6 +370,32 @@ assert(not addon.plan(c, vec(17000, 0, 0)) and not c.planned and not c.request)
 assert(addon.plan(c, goal))
 addon.start(c)
 assert(c.phase == "COUNT")
+local driver = {}
+c.owner = driver
+c.seat.GetDriver = function()
+    return driver
+end
+local requestedTrip = c.flight
+env.net.ReadUInt = function()
+    return requestedTrip
+end
+local cancel = received["VOne.Cancel"]
+cancel(32, driver)
+assert(c.phase == "COUNT", "tests cannot be cancelled by a human pilot")
+c.testing = false
+cancel(32, {})
+assert(c.phase == "COUNT", "only the pilot may cancel")
+cancel(32, driver)
+assert(c.phase == "READY" and c.planned and c.request == goal and c.launchAt == nil)
+addon.start(c)
+assert(c.phase == "COUNT" and c.flight == requestedTrip + 1)
+cancel(32, driver)
+assert(c.phase == "COUNT", "an earlier flight cannot cancel this launch")
+requestedTrip = c.flight
+now = c.launchAt
+cancel(32, driver)
+assert(c.phase == "COUNT", "expired countdown cannot be cancelled")
+c.testing = true
 blocked = true
 now = 3.1
 callbacks["VOne.Physics"]()
@@ -301,6 +409,50 @@ callbacks["VOne.Physics"]()
 assert(c.phase == "READY" and c.planned and c.message == "SITE CHANGED")
 assert(c.goal:DistToSqr(goal) > 1, "an alternate must require confirmation")
 occupied = false
+do
+    local tasks, coord = {}, 0
+    env.timer.Simple = function(_, fn)
+        tasks[#tasks + 1] = fn
+    end
+    env.net.ReadInt = function()
+        local value = coord
+        coord = 0
+        return value
+    end
+    local function pick(x)
+        coord = x
+        received["VOne.Pick"](32, driver)
+    end
+    c.testing = false
+    pick(1300)
+    assert(c.planned and c.request.x == 1300)
+    pick(1400)
+    pick(1500)
+    received["VOne.Go"](0, driver)
+    assert(#tasks == 1 and not c.planned and c.phase == "READY", "launch while resolving a selection")
+    now = now + 0.16
+    pick(1600)
+    pick(1700)
+    pick(1800)
+    tasks[1]()
+    assert(#tasks == 2 and not c.planned, "stale timer consumed a newer request")
+    now = now + 0.16
+    tasks[2]()
+    assert(c.planned and c.request.x == 1800, "last selection lost")
+    env.Angle = function()
+        return {
+            Forward = function()
+                return vec(1, 0, 0)
+            end,
+        }
+    end
+    addon.start(c)
+    assert(c.phase == "COUNT")
+    callbacks["VOne.Exit"](driver, c.seat)
+    assert(c.planned and c.phase == "READY" and not c.launchAt, "countdown survived pilot exit")
+    c.testing = true
+end
+print("Rapid target changes, stale timers and launch interlock passed.")
 assert(addon.plan(c, goal))
 c.pads[1].removed = true
 addon.start(c)
@@ -318,6 +470,9 @@ local smallMap = env.include("vectorone/terrain.lua")
 local surveyHere = smallMap.survey(vec(300, 6000, -6000))
 assert(smallMap.contains(300, 6000) and not smallMap.contains(0, 0))
 assert(surveyHere.span <= smallMap.bounds().span and smallMap.bounds().low.z < -6400)
+local x0, y0, scale = smallMap.frame(surveyHere, 1008 / 408, 1)
+assert(scale < surveyHere.span and math.abs(y0 - 6000) < scale * 0.5)
+assert(math.abs(x0 - 300) < scale, "initial chart lost the vehicle")
 env.game.GetWorld = localWorld
 local terrain = env.include("vectorone/terrain.lua")
 assert(terrain.contains(15400, -15100) and not terrain.contains(16900, 0))
@@ -344,3 +499,4 @@ assert(addon.plan(c, goal), "lower sky sector")
 water = true
 assert(not addon.spawnSite(c, zero, vec(1, 0, 0)) and not addon.plan(c, goal))
 print("Map bounds, elevated floors, deep valleys, stepped sky, water and headroom passed.")
+dofile("tests/cockpit.lua")(env, callbacks, loadIn, vec, V)

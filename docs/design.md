@@ -19,48 +19,39 @@ No Expression 2 chip, Starfall processor, duplication tool, prop pack, external 
 | [terrain.lua](../lua/vectorone/terrain.lua) | Both | World bounds, sky and ceiling probes, terrain survey and candidate apex heights. |
 | [flight.lua](../lua/vectorone/flight.lua) | Server | Part ownership, seat, collision tests, state transitions, feedback control and telemetry. |
 | [trajectory.lua](../lua/vectorone/trajectory.lua) | Server | Climb, yaw schedule, reference trajectory and attitude. |
+| [flightdata.lua](../lua/vectorone/flightdata.lua) | Both | Encode, cache and decode the planned profile and landing report. |
 | [timeline.lua](../lua/vectorone/timeline.lua) | Both | Flight snapshots, monotonic display state and marker interpolation. |
 | [structure.lua](../lua/vectorone/structure.lua) | Client | Procedural hull, glazing, landing struts, shadows and exhaust. |
-| [cockpit.lua](../lua/vectorone/cockpit.lua) | Client | Seat camera, pointer projection, map layers, instruments and flight events. |
+| [cockpit.lua](../lua/vectorone/cockpit.lua) | Client | Seat camera, pointer projection, terrain survey, instruments and flight events. |
 
 ## Map support
 
 No map list or per-map configuration is required. The server and client read the bounds of the world model and keep queries inside the Source coordinate range. The bounds can include a separate 3D skybox, so an upward trace from the craft locates the ceiling of its actual airspace. Both the chart and the landing search trace down from that layer. If the sky steps down, they try the lower ceiling from the elevation of the vehicle.
 
-The spawn search starts 240 units ahead of the player. It expands over nearby points on the player's level, checking room for the cabin and the landing feet. The chart opens centered on the vehicle and its initial scale depends on the available airspace. Zoom and pan limits come from the map bounds. The chart recenters after a flight.
+The spawn search starts 240 units ahead of the player. It expands over nearby points on the player's level, checking room for the cabin and the landing feet. A coarse survey frames the local terrain across the display and keeps the vehicle inside the crop. Zoom and pan limits come from the map bounds. The chart fits the new surroundings when the pilot dismisses the landing report.
 
-Water, steep slopes and cramped rooms can leave no suitable spawn point. A parked craft still needs space for a climb, a turn and a landing. The planner checks a single arc, so long crossings and routes through tunnels or around buildings can fail. The overhead view selects one surface per map coordinate. It cannot select a specific floor of a building.
+Water, steep slopes and cramped rooms can leave no suitable spawn point. A parked craft still needs space for a climb, a turn and a landing. The planner needs one continuous arc, so long crossings and routes through tunnels or around buildings can fail. The overhead view selects one surface per map coordinate. It cannot select a specific floor of a building.
 
-![Cockpit on gm_isles with the requested point over water marked in amber and the accepted site on the shore marked in white](images/isles.png)
+[Flight tests](testing.md) cover eight maps, including stepped terrain, rooftops and below-zero elevations.
 
-In this v0.7.0 map check on `gm_isles`, the amber cross shows the requested point over water. The white marker on shore shows the dry site the server accepted. The blue arrow is the lander.
-
-### In-game checks for v0.7.0
-
-Uncrewed flights in single-player Sandbox reached **READY** after landing on all eight maps below. The checks used selected routes. A map can contain both suitable and unsuitable launch areas.
-
-| Map | Check |
-| --- | --- |
-| `gm_construct` | Existing routes, departure and landing at different elevations. |
-| `gm_flatgrass` | Flight from the raised platform to grass more than 12,000 units below world zero. |
-| `gm_bigcity` | Street departure and elevated landing among buildings. |
-| `gm_valley` | Flight from a bridge toward higher ground. |
-| `gm_boreas` | Survey and landing on uneven snowy terrain. |
-| `gm_isles` | Automatic relocation of a target from water to land. |
-| `gm_genesis` | Parking under cover and a separate flight from an outdoor location. |
-| `gm_fork` | Open-air launch near the edge of the map and landing beyond X = 13,000. |
+![Terrain chart on gm_construct with an adjusted destination and a 12.8 m shift](images/map.jpg)
 
 ## From a click to a route
 
 A 1008 × 492 console sits on a two-link arm on the left cabin pillar, angled 10 degrees toward the pilot. The bezel opening and the 3D2D surface share the same origin and axes. The client projects all four corners, corrects the horizontal coordinate for depth and interpolates between the upper and lower edges. The chart converts its local pixels to world X and Y. North is positive Y. The compass converts Source yaw to a clockwise heading with `(90 - yaw) % 360`.
 
-The satellite layer uses an orthographic render to a 1024 × 1024 texture. The terrain layer samples a 106 × 90 grid in batches of three rows per frame. Height, surface normal, material and water contents determine the colors. Both views use the same coordinate transform. The server checks clearance independently.
+The terrain chart covers the upper 1008 × 408 pixels. The controls occupy the remaining 84 pixels. A 63 × 26 preview precedes a 252 × 102 survey in a cached 1024 × 512 texture. Each render pass checks a 1.6 ms time budget between rows and processes at most eight rows. The last row, the initial framing pass and driver work can take it over budget. Height, surface normal, material and water contents determine the colors. The survey stops once the chart is complete. Cancellation keeps its position and scale.
 
-1. The client sends two signed 16-bit integers in `VOne.Pick`. Only the seated owner of a ready craft can submit a request. The server rejects coordinates outside the map bounds and clears the previous selection.
+The server checks clearance independently.
+
+1. The client sends two signed 16-bit integers in `VOne.Pick`. Only the seated owner of a ready craft can submit a request. The server rejects coordinates outside the map bounds and clears the previous selection. Picks within 150 ms coalesce to the latest point. The pending request disables launch.
 2. The server traces to a dry world surface, checks the vertical approach and takes 16 perimeter samples at a radius of 103 units. The highest and lowest samples may differ by at most 3.5 units.
 3. If the point fails, the search expands in 36-unit rings out to 720 units. The first passing sample wins. A destination must be at least 160 horizontal units away.
 4. The planner checks a vertical departure shaft and sweeps a hull along the predicted arc at intervals of at most 0.12 seconds. The local ceiling limits the apex, with 190 units of clearance. The planner tries the preferred height, up to 15 higher candidates and up to six lower candidates. Each must pass the same trajectory and collision checks.
 5. The empty `VOne.Go` message requests a launch. The server checks the hardware and replans at launch request and at countdown expiry. A change of more than one unit in the accepted site requires confirmation.
+6. **Cancel** sends the current flight number in `VOne.Cancel`. The server rejects stale numbers, other players and requests at or past the deadline. Exiting the seat before liftoff also cancels a player countdown.
+
+![Three-second countdown with hatch, guidance and system status](images/countdown.jpg)
 
 ## Reference motion and feedback
 
@@ -74,13 +65,17 @@ The controller uses Source units and seconds. Instruments scale distance by 0.02
 | Flip | The attitude target rotates from forward pitch through vertical to a braking attitude near the apex. |
 | Braking | The reference reduces horizontal speed to zero and reaches the terminal controller 76 units above the site at a nominal descent rate of 135 units per second. The struts extend during the burn. |
 | Approach | The controller limits lateral speed by remaining distance and slows descent when the craft is off-center. Collision plates take on the velocity of their attachment points before contact. |
-| Touchdown | The first qualifying contact starts a 0.26-second thrust taper. The server verifies stability after one second before reporting completion. A bounce can return control to the landing controller. |
+| Touchdown | The first qualifying contact starts a 0.26-second thrust taper. The server verifies stability after one second before reporting completion. A rebound, lateral impulse or excess tilt during this interval immediately reactivates the landing controller. The next contact supplies new touchdown measurements. |
 
 The initial apex is the higher of the destination elevation and launch elevation plus 112, with a rise of `clamp(427 + 0.29 × horizontal distance, 522, 2940)`. The planner integrates smooth acceleration transitions analytically. Sampling one reference yields target position, velocity and acceleration at the same instant.
 
 Each physics tick adds bounded position and velocity corrections to reference acceleration. The controller accounts for gravity and attached mass, transforms the requested force into body coordinates and mixes it with attitude and angular-rate corrections. Differential main thrust controls pitch and roll. Paired lateral jets combine translation with yaw. Wiremod applies the forces to the welded assembly. The reference never teleports the flight body.
 
-![The wall-mounted console showing an adjusted landing site during ascent on gm_construct](images/correction.jpg)
+![Four main engines firing with all four legs stowed during the ascent](images/ascent.jpg)
+
+The cockpit plots a cached sample of the accepted reference. The server packs 33 pairs of normalized horizontal displacement and height into 165 digits, preserving the apex and brake events. A fresh trajectory fit replaces the sample. The moving symbol uses the actual position and inclination. After a disturbance the chart can show a correction while the timeline keeps advancing.
+
+![Correcting course near the apex after a lateral impulse](images/correction.jpg)
 
 ## Recovery and limits
 
@@ -92,10 +87,20 @@ The collision hull approximates the visible cabin. Moving objects can enter an a
 
 ## Display and effects
 
-The 616 × 414 chart shows the horizontal distance to the pointer. The strip below the chart controls layers, centering, zoom and the windscreen projection. Selecting a valid site shows the accepted distance, apex rise and launch control alongside the chart. During flight, a single vertical timeline takes their place. Heading, height above ground, ground speed, vertical speed, pitch and roll appear on the windscreen.
+The left display rides on a wall-mounted arm. The moving frame, display plane and pointer projection share one transform. The display moves toward the pilot during planning, countdown and review, retracts over 0.64 seconds at liftoff and parks below the window when the seat is empty. The windscreen shows heading, height above ground, ground speed, vertical speed, pitch, roll and destination guidance.
 
-The server publishes telemetry every 0.08 seconds. A single `v1_timeline` snapshot carries the flight number, display mode, progress, clock and first skipped event. Only an accepted new countdown starts a new flight number. Rerouting and correcting an impact keep the existing number. The client rejects older flights, retains the greatest confirmed progress and advances a damped cursor even while the screen is out of view. Marker speed and frame time are bounded. The clock and labels use the same snapshot. Skipped events stay unlit and a fault freezes the marker.
+**Launch** starts a three-second countdown with hatch, route and hardware indicators. In flight, a horizontal rail tracks seven events. During final approach a top-down view replaces the profile. The target stays at the center. The ship and its velocity vector move relative to it in cabin axes. The console reports horizontal offset, descent rate, drift and gear deployment.
 
-The tapered shell, elliptical crown, glazing surround and bell interiors use cached meshes. The boarding hatch slides along two curved rails when the pilot approaches from the hatch side. The underlying Nova seat has a 7.5-degree recline. The cushion, tread and camera are fitted to the standard seated animation. Custom player models can have different proportions.
+![Top-down alignment, sink rate, drift and four deployed feet during final approach](images/alignment.jpg)
+
+The server publishes telemetry every 0.08 seconds. A single `v1_timeline` snapshot carries the flight number, display mode, progress, clock and first skipped event. Only an accepted new countdown starts a new flight number. Rerouting and correcting an impact keep the existing number. The client rejects older flights, retains the greatest confirmed progress and advances a damped cursor even while the screen is out of view. Marker speed and frame time are bounded. The elapsed clock and the seven event markers use the same snapshot. The phase header follows the latest control state. Skipped events stay unlit and a fault freezes the marker.
+
+The first qualifying contact lights **Touchdown**. **Landed** replaces the rail after stability is confirmed. An immutable report captures flight time to the last contact, horizontal ground track, peak rise from launch, peak three-dimensional speed, maximum tilt, maximum cross-track error during arc tracking, vertical speed magnitude at contact and horizontal error from the final accepted point. **Next Flight** dismisses the report locally. It cannot launch the vehicle.
+
+![Landed report with the eight recorded values and Next Flight action](images/report.jpg)
+
+The tapered shell, pointed crown, windscreen surround, interior trim and bell interiors use cached meshes. The boarding hatch slides along two curved rails when the pilot approaches from the hatch side. The underlying Nova seat has a 7.5-degree recline. The cushion, tread and camera are fitted to the standard seated animation. Custom player models can have different proportions.
+
+![Open hatch with sliding guides, seat harness and footwell](images/hatch.jpg)
 
 The struts pivot outward and telescope up beside the windscreen. Each foot follows its physical plate after deployment. The main exhaust reads positive thrust per nozzle. Signed side commands choose between two outlets on each lateral thruster. The server preserves short steering pulses between telemetry samples. All plume, glass and shadow effects are visual only.
