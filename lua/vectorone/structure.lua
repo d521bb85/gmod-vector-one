@@ -74,19 +74,20 @@ function C.seated()
         return b
     end
 end
--- The camera and both display planes share a single reference. Their bezels,
--- drawings and mouse projection all follow the same yaw and eye relief.
+-- The active image, bezel and pointing math all use these same local axes.
 C.eye = vec(-6.3, 0, 60)
 C.look = Angle(8, 0, 0)
-C.w, C.h, C.units = 512, 604, 0.0231
-C.displays = {}
-for i, side in ipairs({ 1, -1 }) do
-    local aim = Angle(C.look.p, 0, 0)
-    aim:RotateAroundAxis(C.look:Up(), 12 * side)
-    local center = C.eye + C.look:Forward() * 29 + Y * (17.5 * side) - C.look:Up() * 5.4
-    local plane = aim:Right():AngleEx(-aim:Forward())
-    C.displays[i] = { center = center, aim = aim, plane = plane, side = side }
+C.w, C.h, C.units = 1008, 492, 0.0148
+local aim = Angle(C.look.p, 0, 0)
+aim:RotateAroundAxis(C.look:Up(), 10)
+local plane = aim:Right():AngleEx(-aim:Forward())
+local screenCenter = C.eye + C.look:Forward() * 22.8 + Y * 10.02 - C.look:Up() * 5.68
+local right, down, back = plane:Forward(), plane:Right(), -plane:Up()
+local halfW, halfH = C.w * C.units / 2, C.h * C.units / 2
+local function onPanel(x, y, z)
+    return screenCenter + right * x + down * y + back * z
 end
+C.screen = { center = screenCenter, plane = plane, origin = onPanel(-halfW, -halfH, 0) }
 local panes = CreateMaterial("vone_lander_glass", "UnlitGeneric", {
     ["$basetexture"] = "vgui/white",
     ["$vertexcolor"] = "1",
@@ -891,16 +892,100 @@ local function leg(b, parts, i, extension)
     pivot(joint, 2.41, 5.28)
     pivot(insetMount, 2.22, 4.75)
 end
+-- Continuous perimeter, from the glass to the rear cover. The first
+-- contour is the exact rectangle addressed by the navigation display.
+local function console(emit)
+    local ink = Color(13, 17, 21)
+    local bezel = Color(37, 42, 46)
+    local trim = Color(126, 127, 124)
+    local rows = {
+        { 0, 0.005, 0, ink },
+        { 0.064, -0.047, 0.06, bezel },
+        { 0.105, -0.047, 0.10, ink },
+        { 0.318, -0.038, 0.304, ink },
+        { 0.359, -0.012, 0.35, trim },
+        { 0.397, 0.025, 0.39, steel },
+        { 0.413, 0.085, 0.406, graphite },
+        { 0.413, 0.191, 0.406, bezel },
+        { 0.39, 0.216, 0.386, ink },
+        { 0.39, 0.274, 0.386, ink },
+        { 0.40, 0.301, 0.39, graphite },
+        { 0.355, 0.49, 0.35, graphite },
+        { 0.236, 0.62, 0.32, bezel },
+        { 0, 0.67, 0.31, bezel },
+        { -0.3, 0.67, 0.25, bezel },
+        { -0.38, 0.715, 0.18, graphite },
+        { -0.54, 0.75, 0.15, bezel },
+    }
+    grid(emit, rows, 36, function(row, u)
+        local j = math.Round(u * 36) % 36
+        local k = math.floor(j / 9)
+        local a = (k + (j % 9) / 8) * pi / 2
+        local r = row[3]
+        local x = (k == 0 or k == 3) and 1 or -1
+        local y = k < 2 and 1 or -1
+        local w = halfW + row[1] - r
+        local h = halfH + row[1] - r
+        local light = 0.93 - 0.25 * sin(a) - 0.07 * cos(a)
+        return onPanel(x * w + r * cos(a), y * h + r * sin(a), row[2]), shade(row[4], light)
+    end)
+    -- A dark glass backing remains visible when the pilot is outside.
+    for _, layer in ipairs({ { 0.036, ink }, { 0.74, bezel } }) do
+        grid(emit, { -1, 1 }, 1, function(s, u)
+            return onPanel((2 * u - 1) * halfW, s * halfH, layer[1]), layer[2]
+        end)
+    end
+    -- Bolt the hinge plate to the pillar between the glazing and hatch.
+    local az = math.rad(53.5)
+    grid(
+        emit,
+        {
+            { -5.8, -1.34, lining },
+            { -5.15, -1.82, steel },
+            { -4.9, -2.16, graphite },
+            { 4.9, -2.16, graphite },
+            { 5.15, -1.82, steel },
+            { 5.8, -1.34, lining },
+        },
+        10,
+        function(row, u)
+            return skin(az + (u - 0.5) * 0.15, 51 + row[1], row[2]), row[3]
+        end
+    )
+end
+
+-- The two links terminate in a yoke behind the outer edge of the display.
+-- Keep the hatch path, footwell and the opposite side of the cabin clear.
+local function suspension(b, parts)
+    local mount = skin(math.rad(53.5), 51, -3.15)
+    local elbow = vec(22.7, 23.5, 53.05)
+    local wrist = onPanel(-halfW + 1, 0, 1.31)
+    local function bearing(p, axis, r, h)
+        local a = axis:Angle()
+        a.p = a.p + 90
+        component(b, parts.pin, p, a, vec(r, r, h))
+    end
+    local slope = (Z - radial(math.rad(53.5)) * 0.352):GetNormalized()
+    for _, sign in ipairs({ -1, 1 }) do
+        local socket = mount + slope * (sign * 3.4)
+        local joint = elbow + Z * (sign * 1.65)
+        local stud = wrist + down * (sign * -1.94)
+        rod(b, parts.rail, socket, joint, 0.65, 0.79)
+        rod(b, parts.rail, joint, stud, 0.52, 0.65)
+        rod(b, parts.socket, stud, stud - back * 0.82, 0.86)
+        bearing(socket, radial(math.rad(53.5)), 0.96, 1.45)
+    end
+    rod(b, parts.link, mount - slope * 3.55, mount + slope * 3.55, 0.94)
+    bearing(elbow, Z, 1.04, 2.51)
+    bearing(wrist, down, 0.79, 2.66)
+end
+
 local function interior(b, parts)
-    -- Low-profile boxes behind the live faces. Leave a central footwell,
-    -- with the control columns outboard of both knees.
     local function block(p, half, color, a)
         render.DrawBox(b:LocalToWorld(p), b:LocalToWorldAngles(a or angle_zero), -half, half, color)
     end
-    for _, screen in ipairs(C.displays) do
-        local back = screen.center + screen.aim:Forward() * 2.45
-        rod(b, parts.rail, back, vec(29, screen.side * 24, 9), 1.27, 1.42)
-    end
+    component(b, parts.console, vector_origin, angle_zero)
+    suspension(b, parts)
     render.SetColorMaterial()
     block(vec(-8, 0, 14.25), vec(8.8, 8, 6.5), graphite)
     -- Match the boot sole in the Nova sitting pose. Support both heels,
@@ -911,22 +996,15 @@ local function interior(b, parts)
     for i = -3, 3 do
         block(step + slope:Forward() * (i * 2.35) + slope:Up() * 3.04, vec(0.31, 10.6, 0.12), gasket, slope)
     end
-    for _, screen in ipairs(C.displays) do
-        local f = screen.aim:Forward()
-        local w, h = C.w * C.units / 2, C.h * C.units / 2
-        block(screen.center + f * 0.49, vec(0.43, w + 0.49, h + 0.5), gasket, screen.aim)
-        block(screen.center + f * 0.83, vec(0.21, w + 0.51, h + 0.52), steel, screen.aim)
-        block(screen.center + f * 1.25, vec(0.34, w + 0.09, h + 0.1), graphite, screen.aim)
-    end
 end
 
 local shell, doorPanel, seatMesh, parts
 local function paint(b)
-    local down = b:GetNWBool("v1_down")
+    local deployed = b:GetNWBool("v1_down")
     local now = CurTime()
     local dt = math.max(0, now - (b.v1frame or now))
     b.v1frame = now
-    if down then
+    if deployed then
         b.v1gear = math.Approach(b.v1gear or 1, 1, dt * 1.32)
     else
         b.v1gear = math.Clamp((b:GetNWFloat("v1_foldEnd", 0) - now) / 0.75, 0, 1)
@@ -934,6 +1012,7 @@ local function paint(b)
     local extension = b.v1gear ^ 2 * (3 - 2 * b.v1gear)
     if not shell then
         parts = mechanism()
+        parts.console = bake(console)
         seatMesh = bake(chair)
         doorPanel = bake(door)
         shell = bake(function(emit)

@@ -26,7 +26,7 @@ Use the inner `garrysmod` directory that contains `addons`. The installer refuse
 1. Run `format`, `check` and `package`. GitHub Actions also checks pushes and pull requests on Linux.
 2. Run a single-player Sandbox session with Wiremod enabled. Try `gm_construct`, the low ground on `gm_flatgrass`, and a Workshop map with uneven terrain. Spawn with `!v1`, board with **E**, select a level site and launch. Try a short hop, a turn close to 180 degrees and a change of elevation.
 3. Check that the gear retracts before pitch-over and that the vehicle takes off without a hover. Verify the markers advance through touchdown once and a second launch resets them.
-4. Check the hatch from the side. Use Left Alt to inspect the footwell. Try all four left display controls, select a site near each edge, and toggle the windscreen instruments from the right display.
+4. Check the hatch from the side. Use Left Alt to inspect the footwell. Inspect the left wall mount and check the bezel alignment. Try the layer, center, zoom and HUD buttons. Select a site near each edge of the chart. Check that the timeline replaces the launch controls during flight.
 5. Test an obstructed destination and a course disturbance. Check the site marker, recovery message and timeline. Look away from the screen and back while the craft is recovering.
 6. Exit and use `vone_remove`. Check that the seat, invisible physics parts, jets and foot plates disappear. Test map cleanup.
 

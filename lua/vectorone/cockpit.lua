@@ -1,4 +1,4 @@
--- Physical 3D2D displays. Map coordinates are world X and Y.
+-- Physical 3D2D navigation console. Map coordinates are world X and Y.
 if not CLIENT then
     return
 end
@@ -42,13 +42,13 @@ end
 local function label(s, x, y, align, col)
     local w = 0
     for i = 1, #s do
-        w = w + width(s:sub(i, i), 20) + 1.4
+        w = w + width(s:sub(i, i), 26) + 1.4
     end
     x = x - (align or 0) * (w - 1.4) / 2
     for i = 1, #s do
         local c = s:sub(i, i)
-        text(c, 20, x, y, col or muted)
-        x = x + width(c, 20) + 1.4
+        text(c, 26, x, y, col or muted)
+        x = x + width(c, 26) + 1.4
     end
 end
 local function box(x, y, w, h, col)
@@ -169,7 +169,7 @@ end)
 local terrain = include("vectorone/terrain.lua")
 local map = { x = 0, y = 0, span = 360, pending = true, topo = false }
 local mapSize = 1024
-local mx, my, mw, mh = 0, 0, 512, 512
+local mx, my, mw, mh = 0, 0, 616, 414
 local midX, midY = mx + mw / 2, my + mh / 2
 local crop = (1 - mh / mw) * 0.5
 local rt = GetRenderTarget("vone_nav_raw_4", mapSize, mapSize)
@@ -309,7 +309,7 @@ end)
 local function inRect(x, y, l, t, w, h)
     return x >= l and x < l + w and y >= t and y < t + h
 end
-local hotX, hotY, hotSide = -1, -1, 0
+local hotX, hotY = -1, -1
 -- Project all four corners before Start3D2D. Undo perspective on the
 -- horizontal axis, since the outer edge is closer to the pilot.
 local function project(b, screen, mx0, my0)
@@ -338,32 +338,27 @@ local function project(b, screen, mx0, my0)
 end
 local function pointer(b)
     local x, y = gui.MousePos()
-    for i, screen in ipairs(C.displays) do
-        local u, v = project(b, screen, x, y)
-        if u then
-            return u, v, i
-        end
-    end
-    return -1, -1, 0
+    local u, v = project(b, C.screen, x, y)
+    return u or -1, v or -1
 end
--- Panel number and local pixel bounds are shared by drawing and input.
+-- Controls and map use the same local pixel coordinates as the frame.
 local buttons = {
-    { 438, 538, 58, 54, 1 },
-    { 373, 538, 58, 54, 1 },
-    { 308, 538, 58, 54, 1 },
-    { 243, 538, 58, 54, 1 },
-    { 22, 510, 468, 72, 2 },
-    { 369, 14, 118, 52, 2 },
+    { 378, 423, 68, 60 },
+    { 306, 423, 68, 60 },
+    { 226, 423, 68, 60 },
+    { 10, 423, 205, 60 },
+    { 646, 383, 332, 80 },
+    { 476, 423, 132, 60 },
 }
 local function hovered(x, y)
     for k, r in ipairs(buttons) do
-        if hotSide == r[5] and inRect(x, y, r[1], r[2], r[3], r[4]) then
+        if inRect(x, y, r[1], r[2], r[3], r[4]) then
             return k
         end
     end
 end
 local function onMap(x, y)
-    return hotSide == 1 and inRect(x, y, mx, my, mw, mh)
+    return inRect(x, y, mx, my, mw, mh)
 end
 local function click(b, x, y, right)
     local k = hovered(x, y)
@@ -414,7 +409,7 @@ hook.Add("Think", "VOne.Input", function()
             gui.EnableScreenClicker(false)
             C.cursor = false
         end
-        hotX, hotY, hotSide = -1, -1, 0
+        hotX, hotY = -1, -1
         gazeX, gazeY = 0, 0
         return
     end
@@ -450,35 +445,59 @@ hook.Add("Think", "VOne.Input", function()
 end)
 local function mapControls()
     local h = hovered(hotX, hotY)
+    box(0, mh, mw, C.h - mh, dark)
+    box(0, mh, mw, 2, hair)
     for k = 1, 4 do
         local r = buttons[k]
-        local x, y = r[1] + 29, r[2] + 27
+        local x, y = r[1] + r[3] * 0.5, r[2] + r[4] * 0.5
         local col = h == k and dark or white
-        box(r[1], r[2], r[3], r[4], h == k and ice or shadow)
+        if h == k then
+            box(r[1], r[2], r[3], r[4], ice)
+        end
         if k < 3 then
-            box(x - 11, y - 1, 22, 2, col)
+            box(x - 12, y - 1.5, 24, 3, col)
             if k == 1 then
-                box(x - 1, y - 11, 2, 22, col)
+                box(x - 1.5, y - 12, 3, 24, col)
             end
         elseif k == 3 then
-            circ(x, y, 8, col, 2)
-            reticle(x, y, 14, 9, col)
+            circ(x, y, 10, col, 2)
+            reticle(x, y, 17, 10, col)
             dot(x, y, 2.4, col)
         else
-            stroke(x - 13, y - 3, x, y - 10, 2, col)
-            stroke(x, y - 10, x + 13, y - 3, 2, col)
-            stroke(x - 13, y - 3, x, y + 4, 2, col)
-            stroke(x, y + 4, x + 13, y - 3, 2, col)
-            stroke(x - 13, y + 4, x, y + 11, 2, col)
-            stroke(x, y + 11, x + 13, y + 4, 2, col)
+            x = r[1] + 30
+            for _, s in ipairs({ -1, 1 }) do
+                stroke(x + s * 15, y - 4, x, y - 12, 2.6, col)
+                stroke(x + s * 15, y - 4, x, y + 4, 2.6, col)
+                stroke(x + s * 15, y + 4, x, y + 12, 2.6, col)
+            end
+            text(map.topo and "TERRAIN" or "SATELLITE", 26, x + 29, y, col)
         end
     end
-    if h and h < 5 then
-        local names = { "Zoom in", "Zoom out", "Center vehicle", map.topo and "Satellite" or "Terrain" }
+    box(218, 435, 2, 36, hair)
+    box(462, 435, 2, 36, hair)
+    local toggle = buttons[6]
+    if h == 6 then
+        box(toggle[1], toggle[2], toggle[3], toggle[4], ice)
+    end
+    text("HUD", 26, 495, 453, h == 6 and dark or white)
+    local lit = not C.hudOff
+    local col = h == 6 and dark or lit and blue or dim
+    box(555, 451, 32, 4, col)
+    dot(lit and 587 or 555, 453, 9, col)
+    if h and h ~= 5 then
+        local names = {
+            "Zoom in",
+            "Zoom out",
+            "Center vehicle",
+            map.topo and "Satellite view" or "Terrain view",
+            "",
+            lit and "Hide instruments" or "Show instruments",
+        }
         local s = names[h]
-        local w = width(s, 20) + 28
-        box(C.w - 16 - w, mh - 50, w, 35, shadow)
-        text(s, 20, C.w - 30, mh - 32, white, 2)
+        local w = width(s, 24) + 34
+        local x = clamp(buttons[h][1] + buttons[h][3] * 0.5, w / 2 + 6, mw - w / 2 - 6)
+        box(x - w / 2, mh - 51, w, 42, shadow)
+        text(s, 24, x, mh - 31, white, 1)
     end
 end
 local function arrow(x, y, a, s, col)
@@ -515,10 +534,10 @@ local function drawMap(b, goal, ready, plotted, hdg)
     end
     -- A quiet reference grid, with brighter marks at the intersections.
     for i = -3, 3 do
-        local x = midX + i * 80
+        local x = midX + i * 84
         line(x, 0, x, mh, Color(183, 218, 244, 20))
         for j = -3, 3 do
-            local y = midY + j * 80
+            local y = midY + j * 64
             if i == 0 then
                 line(mx, y, mx + mw, y, Color(183, 218, 244, 20))
             end
@@ -555,21 +574,23 @@ local function drawMap(b, goal, ready, plotted, hdg)
     end
     local w = math.floor(length / unit)
     local l = mx + 24
-    text(length .. " m", 19, l, 452, white)
-    box(l, 475, w, 2, white)
-    box(l, 469, 2, 8, white)
-    box(l + w - 2, 469, 2, 8, white)
+    text(length .. " m", 22, l, mh - 50, white)
+    box(l, mh - 27, w, 2, white)
+    box(l, mh - 33, 2, 8, white)
+    box(l + w - 2, mh - 33, 2, 8, white)
     if ready and onMap(hotX, hotY) then
         local hx, hy = clamp(hotX, mx + 14, mx + mw - 14), clamp(hotY, 14, mh - 14)
         reticle(hx, hy, 14, 5, white)
         local tx, ty = world(hotX, hotY)
-        local s = fmt("X %d     Y %d", math.Round(tx), math.Round(ty))
-        local len = width(s, 19) + 25
-        local ax, ay = clamp(hx, mx + len * 0.5 + 6, mx + mw - len * 0.5 - 6), hy < 72 and hy + 39 or hy - 39
-        box(ax - len * 0.5, ay - 16, len, 32, shadow)
-        text(s, 19, ax, ay, white, 1)
+        local p = b:GetPos()
+        local range = math.sqrt((p.x - tx) ^ 2 + (p.y - ty) ^ 2) * 0.0254
+        local s = one(range) .. " m"
+        local len = width(s, 24) + 28
+        local ax = clamp(hx, mx + len / 2 + 6, mx + mw - len / 2 - 6)
+        local ay = hy < 72 and hy + 43 or hy - 43
+        box(ax - len / 2, ay - 19, len, 38, shadow)
+        text(s, 24, ax, ay, white, 1)
     end
-    label(map.topo and "TERRAIN" or "NAVIGATION", 18, 566, 0, white)
     mapControls()
     box(mx, 0, 1, mh, dim)
     box(mx + mw - 1, 0, 1, mh, dim)
@@ -579,7 +600,7 @@ local function launch(available, hover)
     local x, y, w, h = r[1], r[2], r[3], r[4]
     local ink = available and dark or muted
     box(x, y, w, h, available and (hover and white or blue) or tile)
-    text("LAUNCH", 32, x + w / 2, y + h / 2, ink, 1)
+    text("LAUNCH", 36, x + w / 2, y + h / 2, ink, 1)
 end
 local function warningText(b, healthy, ready, planned)
     local status = b:GetNWString("v1_msg", "")
@@ -639,10 +660,10 @@ local function timeline(b)
         clock = "T− 00:00"
     end
     local color = fault and red or blue
-    local x, y, dy = 40, 144, 62
-    box(x - 1, y, 3, 6 * dy, dim)
+    local x, y, dy = 655, 100, 45
+    box(x - 1.5, y, 3, dy * 6, dim)
     if active then
-        box(x - 1, y, 3, v * dy, color)
+        box(x - 1.5, y, 3, v * dy, color)
     end
     for i, name in ipairs(gates) do
         local yy = y + (i - 1) * dy
@@ -654,69 +675,78 @@ local function timeline(b)
         if not done then
             dot(x, yy, lit and 5 or 4, dark)
         end
-        text(name, 24, x + 26, yy, lit and white or done and ice or muted)
+        text(name, 26, x + 24, yy, lit and white or done and ice or muted)
     end
     if active then
         dot(x, y + dy * v, 13, Color(color.r, color.g, color.b, 35))
         dot(x, y + dy * v, 6, color)
         dot(x, y + dy * v, 3.8, white)
     end
-    label("FLIGHT TIME", 273, 126)
-    text(clock, 42, 271, 173, (active or count) and white or muted)
+    text(clock, 30, 978, 37, (active or count) and white or muted, 2)
 end
-local function field(name, value, x, y, ink)
-    label(name, x, y)
-    text(value, 39, x - 1, y + 43, ink or white)
-end
-local function guidance(b, phase, goal, planned, plotted, hdg)
+
+local function guidance(b, phase, goal, planned)
     local ready = phase == "READY"
     local healthy = b:GetNWInt("v1_jets") == 8 and phase ~= "FAULT"
     local warning = warningText(b, healthy, ready, planned)
-    local p = b:GetPos()
-    local delta = goal - p
-    local range = one(delta:Length2D() * 0.0254) .. " m"
-    local target = (90 - b:GetNWFloat("v1_heading")) % 360
-    if plotted and (warning == "SITE ADJUSTED" or warning == "RETURN TO LAUNCH") then
-        target = (90 - delta:Angle().y) % 360
+    local range = (goal - b:GetPos()):Length2D() * 0.0254
+    local function rule(y)
+        box(646, y, 332, 2, hair)
     end
-    label(ready and "FLIGHT PLAN" or "FLIGHT PROGRESS", 24, 40, 0, white)
-    local switch = buttons[6]
-    local over = hovered(hotX, hotY) == 6
-    box(switch[1], switch[2], switch[3], switch[4], over and ice or tile)
-    text(C.hudOff and "HUD OFF" or "HUD ON", 22, 428, 40, over and dark or C.hudOff and muted or blue, 1)
-    box(22, 79, 468, 2, dim)
+    local function message(s, y, ink)
+        text(s, width(s, 30) > 352 and (width(s, 26) > 355 and 21 or 26) or 30, 812, y, ink, 1)
+    end
+    rule(71)
     if ready then
-        label(plotted and "LANDING SITE" or "CURRENT POSITION", 24, 119)
-        local point = plotted and goal or p
-        text("X", 24, 24, 170, muted)
-        text(math.Round(point.x), 39, 60, 168, white)
-        text("Y", 24, 268, 170, muted)
-        text(math.Round(point.y), 39, 304, 168, white)
-        box(22, 218, 468, 2, hair)
-        field("RANGE", plotted and range or "—", 24, 253)
-        field("BEARING", plotted and angle(target) or "—", 268, 253, ice)
-        field("APEX RISE", plotted and (one(b:GetNWFloat("v1_peak") * 0.0254) .. " m") or "—", 24, 360)
-        field("HEADING", angle(hdg), 268, 360)
-        if not warning then
-            text(planned and "Trajectory locked" or "Select a landing site", 26, 256, 471, ice, 1)
+        label("FLIGHT PLAN", 646, 38, 0, white)
+        local lit = planned and healthy
+        dot(968, 38, 7, lit and blue or not healthy and red or dim)
+        if planned then
+            local function row(name, value, y)
+                text(name, 30, 646, y, muted)
+                text(value, 39, 978, y, white, 2)
+            end
+            row("Distance", one(range) .. " m", 130)
+            rule(183)
+            row("Apex rise", one(b:GetNWFloat("v1_peak") * 0.0254) .. " m", 237)
+            rule(292)
+            if not warning then
+                message("Trajectory locked", 339, ice)
+            end
+        else
+            local col = warning and (healthy and orange or red) or ice
+            dot(812, 177, 49, tile)
+            circ(812, 177, 26, col, 2)
+            reticle(812, 177, 36, 21, col)
+            dot(812, 177, 7, col)
+            if not warning then
+                message("Select a landing site", 277, white)
+            end
         end
-        launch(planned and healthy, hovered(hotX, hotY) == 5)
+        launch(lit, hovered(hotX, hotY) == 5)
     else
+        label("FLIGHT", 646, 38, 0, white)
         timeline(b)
-        box(242, 112, 1, 416, hair)
-        field("TIME LEFT", one(b:GetNWFloat("v1_time")) .. " s", 273, 235)
-        field("RANGE", range, 273, 344)
-        field("BEARING", angle(target), 273, 453, ice)
+        local function field(name, value, y)
+            label(name, 978, y, 2)
+            text(value, 36, 978, y + 40, white, 2)
+        end
+        field("TIME LEFT", one(b:GetNWFloat("v1_time")) .. " s", 126)
+        field("RANGE", one(range) .. " m", 256)
+        rule(411)
         if phase == "FAULT" then
             warning = "FLIGHT FAULT"
         elseif phase == "COUNT" then
             warning = "COUNTDOWN"
+        elseif not warning then
+            message("Autopilot active", 452, ice)
         end
     end
     if warning then
         local ink = phase == "COUNT" and ice or healthy and orange or red
-        text(warning, width(warning, 26) > 462 and 22 or 26, 256, ready and 471 or 565, ink, 1)
+        message(warning, ready and (planned and 339 or 277) or 452, ink)
     end
+    box(mw, 0, 2, C.h, dim)
 end
 
 -- Transparent combiner inside the front pane. A dark keyline keeps the
@@ -760,22 +790,19 @@ local function projectGlass(b, hdg)
     end
     tape(-1, "ALT AGL", b:GetNWFloat("v1_alt") * 0.0254, "m", 5)
     tape(1, "GROUND", v:Length2D() * 0.0254, "m/s", 2)
-    ink("V/S  " .. signed(v.z * 0.0254) .. " m/s", 26, 800, 685)
-    ink("PITCH  " .. signed(a.p) .. "°", 22, 674, 731, tint)
-    ink("ROLL  " .. signed(a.r) .. "°", 22, 926, 731, tint)
+    ink("V/S  " .. signed(v.z * 0.0254) .. " m/s", 26, 442, 384, white, 0)
+    ink("PITCH  " .. signed(a.p) .. "°", 22, 1158, 384, tint, 2)
+    ink("ROLL  " .. signed(a.r) .. "°", 22, 1158, 421, tint, 2)
 end
-local function drawScreen(i, b, hdg)
+local function drawScreen(b, hdg)
     local phase = stage(b)
     local ready = phase == "READY"
     local planned = b:GetNWBool("v1_planned")
     local plotted = b:GetNWBool("v1_chosen") and (planned or not ready)
     local goal = b:GetNWVector("v1_goal", b:GetPos())
     box(0, 0, C.w, C.h, dark)
-    if i == 1 then
-        drawMap(b, goal, ready, plotted, hdg)
-    else
-        guidance(b, phase, goal, planned, plotted, hdg)
-    end
+    drawMap(b, goal, ready, plotted, hdg)
+    guidance(b, phase, goal, planned)
 end
 local function display(b, origin, a, scale, fn, ...)
     cam.Start3D2D(b:LocalToWorld(origin), b:LocalToWorldAngles(a), scale)
@@ -796,15 +823,11 @@ hook.Add("PostDrawTranslucentRenderables", "VOne.Panels", function(depth, sky)
     end
     local hdg = (90 - b:GetAngles().y) % 360
     if not looking() then
-        hotX, hotY, hotSide = pointer(b)
+        hotX, hotY = pointer(b)
     else
-        hotX, hotY, hotSide = -1, -1, 0
+        hotX, hotY = -1, -1
     end
-    for i, screen in ipairs(C.displays) do
-        local a = screen.plane
-        local origin = screen.center - (a:Forward() * C.w + a:Right() * C.h) * C.units * 0.5
-        display(b, origin, a, C.units, drawScreen, i, b, hdg)
-    end
+    display(b, C.screen.origin, C.screen.plane, C.units, drawScreen, b, hdg)
     if not C.hudOff then
         local f = C.look:Forward()
         local a = C.look:Right():AngleEx(-f)
