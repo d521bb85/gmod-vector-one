@@ -6,9 +6,6 @@ VectorOneView = VectorOneView or {}
 local C = VectorOneView
 local vec = Vector
 local X, Y, Z = vec(1, 0, 0), vec(0, 1, 0), vec(0, 0, 1)
-local steel = Color(109, 131, 144)
-local black = Color(19, 26, 34)
-local deep = Color(35, 47, 63)
 local function radial(a)
     return vec(math.cos(a), math.sin(a), 0)
 end
@@ -26,18 +23,8 @@ local function hideInternals(e)
         e:AddWorldTip()
     end
 end
-local cushion = Material("models/debug/debugwhite")
-local function drawSeat(seat)
-    if LocalPlayer():GetVehicle() == seat then
-        return
-    end
-    local rr, gg, bb = render.GetColorModulation()
-    render.SetColorModulation(0.135, 0.19, 0.235)
-    render.MaterialOverride(cushion)
-    seat:DrawModel()
-    render.MaterialOverride(nil)
-    render.SetColorModulation(rr, gg, bb)
-end
+-- The physical seat supplies vehicle input. Its upholstered shell is part of the cabin.
+local function hideSeat() end
 function C.scan()
     if C.scanAt and C.scanAt > RealTime() then
         return
@@ -60,7 +47,7 @@ function C.scan()
     if IsValid(C.body) and C.body:GetNWBool("v1_body") then
         local seat = C.body:GetNWEntity("v1_chair")
         if IsValid(seat) then
-            seat.RenderOverride = drawSeat
+            seat.RenderOverride = hideSeat
         end
         return
     end
@@ -87,14 +74,19 @@ function C.seated()
         return b
     end
 end
-C.eye = vec(-21, 0, 68)
-C.look = Angle(-51, 0, 0)
-C.panel = C.eye + C.look:Forward() * 38 - C.look:Up() * 5.45
-C.pa = C.look:Right():AngleEx(-C.look:Forward())
-C.units = 0.042
-C.w, C.h = 1440, 626
--- A pressure cabin above an octagonal equipment bay. All coordinates are
--- relative to the original physics frame, including the pilot's viewpoint.
+-- The camera and both display planes share a single reference. Their bezels,
+-- drawings and mouse projection all follow the same yaw and eye relief.
+C.eye = vec(-6.3, 0, 60)
+C.look = Angle(8, 0, 0)
+C.w, C.h, C.units = 512, 604, 0.0231
+C.displays = {}
+for i, side in ipairs({ 1, -1 }) do
+    local aim = Angle(C.look.p, 0, 0)
+    aim:RotateAroundAxis(C.look:Up(), 12 * side)
+    local center = C.eye + C.look:Forward() * 29 + Y * (17.5 * side) - C.look:Up() * 5.4
+    local plane = aim:Right():AngleEx(-aim:Forward())
+    C.displays[i] = { center = center, aim = aim, plane = plane, side = side }
+end
 local panes = CreateMaterial("vone_lander_glass", "UnlitGeneric", {
     ["$basetexture"] = "vgui/white",
     ["$vertexcolor"] = "1",
@@ -107,12 +99,6 @@ local paintMat = CreateMaterial("vone_lander_panels", "UnlitGeneric", {
     ["$vertexcolor"] = "1",
     ["$nocull"] = "1",
 })
-local pearl = Color(193, 201, 207)
-local pearlShade = Color(148, 157, 166)
-local gasket = Color(18, 23, 29)
-local alloy = Color(99, 109, 119)
-local ceramic = Color(209, 214, 220)
-local edge = Color(52, 59, 64)
 local function vertex(p, c)
     mesh.Position(p)
     mesh.Color(c.r, c.g, c.b, c.a or 255)
@@ -127,202 +113,472 @@ local function panel(a, b, c, d, ca, cb, cc, cd)
     vertex(c, cc)
     vertex(d, cd)
 end
-local windows = {}
-local function bake()
-    local faces = {}
-    windows = {}
-    local function face(a, b, c, d, col, finish)
-        faces[#faces + 1] = { a, b, c, d, col, finish or col }
-    end
-    local function coat(col, t, f)
-        return shade(col, (0.895 + 0.128 * math.cos(t + 1.23) + 0.042 * math.cos(t * 2 - 0.55)) * (f or 1))
-    end
-    local function shellStrip(lo, hi, n, col, f, first, last)
-        for k = first or 0, (last or n) - 1 do
-            local a, c = 2 * math.pi * k / n, 2 * math.pi * (k + 1) / n
-            local u, v = radial(a), radial(c)
-            face(
-                u * lo[1] + Z * lo[2],
-                v * lo[1] + Z * lo[2],
-                v * hi[1] + Z * hi[2],
-                u * hi[1] + Z * hi[2],
-                coat(col, a, f),
-                coat(col, c, f)
-            )
-        end
-    end
-    local function turned(rows, n)
-        for i = 1, #rows - 1 do
-            shellStrip(rows[i], rows[i + 1], n, rows[i][3], rows[i][4])
-        end
-    end
-    -- Recessed engine deck and a single continuous dark belt around the bay.
-    turned({ { 0, -21.5, black }, { 36, -21.5, deep }, { 42, -19, black }, { 42, -12, gasket } }, 48)
-    local function section(r, h, z)
-        return {
-            vec(r, -h, z),
-            vec(r, h, z),
-            vec(h, r, z),
-            vec(-h, r, z),
-            vec(-r, h, z),
-            vec(-r, -h, z),
-            vec(-h, -r, z),
-            vec(h, -r, z),
-        }
-    end
-    local bay = {
-        { 0, 0, -18, gasket },
-        { 46, 24, -18, deep },
-        { 50, 25, -15, black },
-        { 52, 25, -12, pearl },
-        { 52, 25, 15, gasket },
-        { 52, 25, 19, edge },
-        { 50, 24, 21, pearl },
-        { 46, 24, 22, pearl },
-        { 0, 0, 22, pearl },
-    }
-    for j = 1, #bay - 1 do
-        local low, high = section(unpack(bay[j], 1, 3)), section(unpack(bay[j + 1], 1, 3))
-        for i = 1, 8 do
-            local k = i % 8 + 1
-            local color = bay[j][4]
-            if j == 4 and i % 2 == 0 then
-                color = gasket
-            end
-            face(low[i], low[k], high[k], high[i], coat(color, (i - 1) * math.pi / 4))
-        end
-    end
-    -- The four pale service doors have one chamfer, a shadow gap and a latch.
-    for i = 0, 3 do
-        local t = math.pi * i * 0.5
-        local d, r = radial(t), radial(t + math.pi * 0.5)
-        local function inset(y, z, sections)
-            local function corner(v, a, c)
-                return d * v[1] + r * (y + v[2] * a) + Z * (z + v[3] * c)
-            end
-            for k = 1, #sections - 1 do
-                local a, b = sections[k], sections[k + 1]
-                for _, m in ipairs({ -1, 1 }) do
-                    face(corner(a, m, -1), corner(a, m, 1), corner(b, m, 1), corner(b, m, -1), coat(a[4], t, 0.81))
-                    face(
-                        corner(a, -1, m),
-                        corner(a, 1, m),
-                        corner(b, 1, m),
-                        corner(b, -1, m),
-                        coat(a[4], t, m == 1 and 1.05 or 0.6)
-                    )
-                end
-            end
-            local v = sections[#sections]
-            face(corner(v, -1, -1), corner(v, 1, -1), corner(v, 1, 1), corner(v, -1, 1), coat(v[4], t))
-        end
-        inset(
-            0,
-            1.5,
-            { { 51.96, 24, 13.4, pearlShade }, { 53.1, 23.2, 12.85, pearl }, { 54.5, 22.35, 12.1, ceramic } }
-        )
-        inset(
-            0,
-            -1.7,
-            { { 54.45, 12.8, 6.45, pearlShade }, { 55.05, 12.4, 6.2, pearlShade }, { 55.7, 11.9, 5.75, pearl } }
-        )
-        inset(0, -7.2, { { 55.71, 2.4, 0.51, edge } })
-    end
-    turned({
-        { 0, 21, gasket },
-        { 34, 21, gasket },
-        { 32, 24, black },
-        { 30, 26, deep },
-        { 30, 30, black },
-        { 34, 31, edge },
-        { 39.5, 35, pearlShade },
-        { 40.25, 36, pearl },
-        { 40.25, 51, pearlShade },
-        { 40.25, 51.32, pearl },
-        { 38, 51.32, pearl },
-    }, 48)
-    turned({
-        { 0, 34, gasket },
-        { 37.6, 34, deep },
-        { 39.1, 36, deep },
-        { 39.1, 51.32, deep },
-        { 37.8, 51.32, gasket },
-    }, 48)
-    -- Shared cabin surface, with a swept sill and black-framed forward panes.
-    local function belt(k, j)
-        local t = k * math.pi / 6
-        local v = radial(t)
-        local edgeFactor = math.min(1, math.abs(k) / 3)
-        local sill = 54 + edgeFactor ^ 4 * 14
-        local flare = math.max(0, math.cos(t))
-        local r, z
-        if j == 1 then
-            r, z = 40.25, 51.32
-        elseif j == 2 then
-            r, z = 40.25, sill
-        elseif j == 3 then
-            r, z = 40.25 + flare * 5, 88
-        elseif j == 4 then
-            r, z = 40.25 + flare * 5, 90
-        elseif j == 5 then
-            r, z = 34, 106
-        elseif j == 6 then
-            r, z = 29.2, 111.7
-        elseif j == 7 then
-            r, z = 27, 113
-        elseif j == 8 then
-            r, z = 25.2, 113
-        else
-            r, z = 0, 113
-        end
-        return v * r + Z * z
-    end
-    local function framed(a, b, c, d, idx)
-        local function reduce(u, v)
-            return LerpVector(v, LerpVector(u, a, b), LerpVector(u, d, c))
-        end
-        local s = idx == 1 and 0.055 or 0.105
-        local x, y = idx == 1 and 0.07 or 0.13, idx == 1 and 0.067 or 0.11
-        local q = { reduce(s, x), reduce(1 - s, x), reduce(1 - s, 1 - y), reduce(s, 1 - y) }
-        local p = { a, b, c, d }
-        for m = 1, 4 do
-            local n = m % 4 + 1
-            face(p[m], p[n], q[n], q[m], gasket)
-        end
-        windows[#windows + 1] = { pts = q, side = (a.y + b.y) * 0.5, main = idx == 1 }
-    end
-    for k = -6, 5 do
-        local t = (k + 0.5) * math.pi / 6
-        local front = k >= -3 and k < 3
-        for j = 1, 8 do
-            local a, b, c, d = belt(k, j), belt(k + 1, j), belt(k + 1, j + 1), belt(k, j + 1)
-            if j == 8 then
-                windows[#windows + 1] = { pts = { a, b, c, d }, side = 0 }
-            elseif j == 2 and front then
-                framed(a, b, c, d, 1)
-            elseif j == 4 and k >= -2 and k < 2 then
-                framed(a, b, c, d, 2)
-            else
-                local col = (j == 3 or j == 7) and gasket or j >= 6 and ceramic or pearl
-                face(a, b, c, d, coat(col, t, j >= 4 and 1.04 or 1))
-                if j < 7 then
-                    local function lining(p)
-                        return vec(p.x * 0.974, p.y * 0.974, p.z - (j >= 4 and 0.55 or 0))
-                    end
-                    face(lining(a), lining(b), lining(c), lining(d), j == 3 and gasket or deep)
-                end
-            end
-        end
-    end
-    local obj = Mesh()
-    mesh.Begin(obj, MATERIAL_TRIANGLES, #faces * 2)
-    for _, q in ipairs(faces) do
-        panel(q[1], q[2], q[3], q[4], q[5], q[6], q[6], q[5])
-    end
-    mesh.End()
-    return obj
+-- The shell and its openings share a conical coordinate system. Positive X
+-- is the nose of the cockpit, positive Y the boarding side.
+local ivory = Color(230, 222, 209)
+local shadow = Color(117, 107, 96)
+local graphite = Color(58, 55, 53)
+local gasket = Color(26, 24, 23)
+local lining = Color(49, 44, 41)
+local nickel = Color(172, 161, 147)
+local steel = Color(100, 94, 88)
+local throat = Color(10, 9, 9)
+local pi, sin, cos = math.pi, math.sin, math.cos
+local function shellRadius(z)
+    return 58.6 - (z - 7.6) * 0.352
 end
-local function hatch(b)
+local function skin(a, z, offset)
+    return radial(a) * (shellRadius(z) + (offset or 0)) + Z * z
+end
+local function enamel(a, z, level)
+    local sun = cos(a + 0.97)
+    local light = 0.915 + 0.118 * sun + 0.041 * cos(2 * a - 0.18) + 0.045 * math.max(0, cos(a - 0.49)) ^ 22
+    return shade(ivory, (level or 1) * (light + 0.042 * math.Clamp((z - 10) / 78, 0, 1)))
+end
+
+-- Construct indexed rows once. Each patch shares the samples along its seams.
+local function grid(emit, rows, segments, sample)
+    local last
+    for _, row in ipairs(rows) do
+        local line = {}
+        for j = 0, segments do
+            local p, c = sample(row, j / segments)
+            line[j] = { p, c }
+            if last and j > 0 then
+                emit(last[j - 1], last[j], line[j], line[j - 1])
+            end
+        end
+        last = line
+    end
+end
+local function bake(build)
+    local faces, parts = {}, {}
+    local function flush()
+        if #faces == 0 then
+            return
+        end
+        local obj = Mesh()
+        mesh.Begin(obj, MATERIAL_TRIANGLES, #faces * 2)
+        for _, q in ipairs(faces) do
+            local a, b, c, d = q[1], q[2], q[3], q[4]
+            panel(a[1], b[1], c[1], d[1], a[2], b[2], c[2], d[2])
+        end
+        mesh.End()
+        parts[#parts + 1] = obj
+        faces = {}
+    end
+    build(function(a, b, c, d)
+        faces[#faces + 1] = { a, b, c, d }
+        if #faces == 3000 then
+            flush()
+        end
+    end)
+    flush()
+    return parts
+end
+
+-- From the keel to the compression seal just above the leg pivots.
+local belly = {
+    { 0, -18.9, 0.59 },
+    { 30, -18.9, 0.61 },
+    { 35, -18.5, 0.65 },
+    { 40, -17.35, 0.70 },
+    { 44, -15.6, 0.76 },
+    { 47, -13.7, 0.80 },
+    { 50, -11, 0.85 },
+    { 53, -7.3, 0.90 },
+    { 55.75, -3.3, 0.94 },
+    { 57.9, 0.5, 0.97 },
+    { 58.3, 1.9, 1 },
+    { 58.25, 2.52, 1.04 },
+    { 57.9, 2.95, 0.77 },
+    { 57.55, 3.03, 0.54 },
+    { 57.5, 3.05, gasket },
+    { 58.62, 3.17, gasket },
+    { 58.83, 3.47, steel },
+    { 58.83, 3.67, graphite },
+    { 58.83, 6.35, graphite },
+    { 58.8, 6.62, steel },
+    { 58.5, 6.88, gasket },
+    { 58.1, 6.94, gasket },
+    { 58.1, 6.97, 0.65 },
+    { 58.5, 7.18, 1.03 },
+    { 58.6, 7.6, 1 },
+}
+local function ends(emit)
+    local function finish(row, u)
+        local a = 2 * pi * u
+        local f = row[3]
+        local c = type(f) == "number" and enamel(a, row[2], f) or shade(f, 0.85 + 0.29 * cos(a + 0.87))
+        return radial(a) * row[1] + Z * row[2], c
+    end
+    grid(emit, belly, 120, finish)
+    -- Join the ellipsoidal crown tangentially to the tapered wall.
+    local start = math.atan(0.352 * 0.94)
+    local width = shellRadius(86) / cos(start)
+    local crown = {}
+    for j = 0, 16 do
+        local a = Lerp(j / 16, start, pi / 2)
+        local z = 86 + 0.94 * width * (sin(a) - sin(start))
+        crown[#crown + 1] = { width * cos(a), z, a }
+    end
+    grid(emit, crown, 112, function(row, u)
+        local a = 2 * pi * u
+        local c = enamel(a, row[2])
+        local k = sin(row[3] - start) / cos(start)
+        return radial(a) * row[1] + Z * row[2], Color(Lerp(k, c.r, 248), Lerp(k, c.g, 242), Lerp(k, c.b, 232))
+    end)
+    for _, z in ipairs({ 8, 85.9 }) do
+        grid(emit, { 0, shellRadius(z) - 0.25 }, 100, function(r, u)
+            return radial(2 * pi * u) * r + Z * z, lining
+        end)
+    end
+end
+
+-- Each row gives the height and half-angle of a cutout. The last two
+-- components are its 2D bevel normal at the rounded corners.
+local glassEdge = {
+    { 25, 32.5, 0, -1 },
+    { 25.28, 34.8, 0.29, -0.96 },
+    { 26.31, 36.92, 0.59, -0.81 },
+    { 28.1, 38.65, 0.81, -0.59 },
+    { 33.25, 42.8, 0.81, -0.59 },
+    { 35.5, 44.02, 0.93, -0.37 },
+    { 38, 44.55, 1, 0 },
+    { 57, 43.45, 1, 0 },
+    { 76.8, 42, 1, 0 },
+    { 79.2, 41.55, 0.96, 0.27 },
+    { 81.35, 40.1, 0.8, 0.6 },
+    { 82.9, 37.8, 0.51, 0.86 },
+    { 83.55, 34.4, 0, 1 },
+}
+local doorEdge = {
+    { 13, 11.8, 0, -1 },
+    { 13.52, 14.4, 0.42, -0.91 },
+    { 14.96, 16.3, 0.74, -0.67 },
+    { 17.1, 17.42, 0.94, -0.33 },
+    { 19.5, 17.8, 1, 0 },
+    { 63.5, 20.5, 1, 0 },
+    { 66.1, 19.93, 0.93, 0.38 },
+    { 68.2, 18.19, 0.72, 0.7 },
+    { 69.62, 15.52, 0.39, 0.92 },
+    { 70.1, 12.25, 0, 1 },
+}
+local travel = 43.5
+-- The panel rides on two curved tracks. The flanges straddle the dark slot.
+local function rails(emit)
+    for _, z in ipairs({ 10.9, 72.2 }) do
+        grid(
+            emit,
+            {
+                { -1.07, 0.01, shadow },
+                { -0.85, 0.69, steel },
+                { -0.46, 0.73, nickel },
+                { -0.33, 0.28, gasket },
+                { 0.33, 0.28, gasket },
+                { 0.46, 0.73, steel },
+                { 0.83, 0.69, nickel },
+                { 1.07, 0.01, shadow },
+            },
+            36,
+            function(row, u)
+                local a = math.rad(86 + u * (travel + 8))
+                return skin(a, z + row[1], row[2]), row[3]
+            end
+        )
+    end
+end
+local function outline(rows, offset)
+    local line = {}
+    for i, r in ipairs(rows) do
+        local z = r[1] + r[4] * offset
+        line[i] = { z, math.rad(r[2]) + offset * r[3] / shellRadius(z) }
+    end
+    return line
+end
+local function surfaceBand(emit, rows, segments, angles, offset, color)
+    grid(emit, rows, segments, function(row, u)
+        local a, z = angles(row, u), row[1]
+        return skin(a, z, offset), color and shade(color, 0.75 + 0.16 * cos(a)) or enamel(a, z)
+    end)
+end
+local function surround(emit, center, extent, rows, n)
+    for _, depth in ipairs({ 0, -1.45 }) do
+        local inner = depth < 0 and lining or nil
+        local function full(_, u)
+            return center + (2 * u - 1) * extent
+        end
+        if not rows then
+            surfaceBand(emit, { { 7.6 }, { 86 } }, n, full, depth, inner)
+        else
+            -- Keep the same samples on the brow, sill and bevel, even when
+            -- the opening is wider at one end than at the other.
+            local bottom, top = rows[1], rows[#rows]
+            local start, finish = { 7.6, bottom[2] }, { 86, top[2] }
+            local sides = { start }
+            for _, row in ipairs(rows) do
+                sides[#sides + 1] = row
+            end
+            sides[#sides + 1] = finish
+            local function across(row, u)
+                return center + (2 * u - 1) * row[2]
+            end
+            surfaceBand(emit, { start, bottom }, n, across, depth, inner)
+            surfaceBand(emit, { top, finish }, n, across, depth, inner)
+            for _, s in ipairs({ -1, 1 }) do
+                surfaceBand(emit, sides, math.ceil(n / 3), function(row, u)
+                    return center + s * Lerp(u, row[2], extent)
+                end, depth, inner)
+            end
+        end
+    end
+end
+local function frame(emit, center, edge, profile, n)
+    local lines = {}
+    for i, r in ipairs(profile) do
+        lines[i] = { outline(edge, r[1]), r[2], r[3] }
+    end
+    for _, s in ipairs({ -1, 1 }) do
+        local function border(row, u, top)
+            local path = row[1]
+            local ix = top and (s == 1 and #path or 1) or math.Round(u * (#path - 1)) + 1
+            local r = path[ix]
+            local a = center + r[2] * (top and (2 * u - 1) or s)
+            return skin(a, r[1], row[2]), shade(row[3], 0.91 + 0.09 * cos(a + 1))
+        end
+        grid(emit, lines, #edge - 1, function(row, u)
+            return border(row, u, false)
+        end)
+        grid(emit, lines, n, function(row, u)
+            return border(row, u, true)
+        end)
+    end
+end
+local windows = {}
+local function cabin(emit)
+    ends(emit)
+    rails(emit)
+    local windscreen = outline(glassEdge, 0)
+    surround(emit, 0, math.rad(60), windscreen, 38)
+    surround(emit, pi / 2, math.rad(30), outline(doorEdge, 0), 18)
+    surround(emit, pi, math.rad(60), nil, 44)
+    surround(emit, -pi / 2, math.rad(30), nil, 24)
+    frame(emit, 0, glassEdge, {
+        { 0, 0, ivory },
+        { -0.48, 0.53, ivory },
+        { -1.42, 0.27, shadow },
+        { -1.58, -0.22, gasket },
+        { -1.73, 0.18, graphite },
+        { -2.85, 0.12, graphite },
+        { -3.13, -0.34, gasket },
+        { -3.23, -1.64, gasket },
+        { 0, -1.45, lining },
+    }, 38)
+    frame(
+        emit,
+        pi / 2,
+        doorEdge,
+        { { 0, 0, shadow }, { -0.28, 0.05, graphite }, { -0.35, -1.65, gasket }, { 0, -1.45, lining } },
+        18
+    )
+    local glass = outline(glassEdge, -3.16)
+    windows = {}
+    grid(
+        function(a, b, c, d)
+            windows[#windows + 1] = { a, b, c, d }
+        end,
+        glass,
+        36,
+        function(row, u)
+            local a = row[2] * (2 * u - 1)
+            return skin(a, row[1], -0.85), a
+        end
+    )
+end
+-- Rounded rectangles on the developed cone. The returns and reveals follow
+-- the same curvature as the paint instead of floating above a flat decal.
+local function inset(emit, a, z, w, h, corner, profile)
+    local function point(layer, u)
+        local k = math.floor(u * 4) % 4
+        local angle = (k + ((u * 4) % 1)) * pi / 2
+        local x = (k == 0 or k == 3) and 1 or -1
+        local y = k < 2 and 1 or -1
+        local r = corner - layer[1]
+        local t = math.max(0, r)
+        local v = (h - corner + math.min(0, r)) * y + t * sin(angle)
+        local scale = 1 - 0.18 * v / shellRadius(z)
+        local dx = ((w - corner + math.min(0, r)) * x + t * cos(angle)) * scale
+        return skin(a + dx / shellRadius(z + v), z + v, layer[2]), layer[3]
+    end
+    -- Include both end points of each corner and subdivide the broad arcs.
+    grid(emit, profile, 48, function(layer, u)
+        local i = math.floor(u * 48 + 0.5)
+        local k = math.floor(i / 12)
+        local j = i % 12
+        if j < 6 then
+            return point(layer, (k + j / 6) / 4)
+        end
+        local p, c = point(layer, (k + 0.99999) / 4)
+        local q = point(layer, ((k + 1) % 4) / 4)
+        local t = j / 6 - 1
+        local a0, a1 = math.atan2(p.y, p.x), math.atan2(q.y, q.x)
+        local delta = (a1 - a0 + pi) % (2 * pi) - pi
+        return skin(a0 + t * delta, Lerp(t, p.z, q.z), layer[2]), c
+    end)
+end
+local function door(emit)
+    for _, z in ipairs({ 12.23, 70.89 }) do
+        grid(
+            emit,
+            { { -1.62, steel }, { -1.19, graphite }, { 1.19, graphite }, { 1.62, steel } },
+            8,
+            function(row, u)
+                return skin(pi / 2 + (u - 0.5) * 0.093, z + row[1], 0.84), row[2]
+            end
+        )
+    end
+    local rows = outline(doorEdge, -0.44)
+    surfaceBand(emit, rows, 18, function(row, u)
+        return pi / 2 + row[2] * (2 * u - 1)
+    end, -1.63, lining)
+    surfaceBand(emit, rows, 18, function(row, u)
+        return pi / 2 + row[2] * (2 * u - 1)
+    end, 0.06)
+    frame(
+        emit,
+        pi / 2,
+        doorEdge,
+        { { -0.44, -1.69, gasket }, { -0.44, -0.22, steel }, { -0.56, 0.12, ivory } },
+        18
+    )
+    inset(emit, pi / 2 + 0.232, 41.3, 1.32, 4.4, 1.24, {
+        { 0, 0.16, ivory },
+        { 0.23, 0.3, steel },
+        { 0.38, 0.25, gasket },
+        { 1.35, 0.24, throat },
+    })
+end
+local function seam(emit, a, top)
+    local points = {}
+    for _, r in ipairs(belly) do
+        if r[1] > 29 and r[2] < 3 then
+            points[#points + 1] = { r[1] + 0.14, r[2] - 0.1 }
+        end
+    end
+    for _, rows in ipairs({ points, { { 58.75, 7.6 }, { shellRadius(top) + 0.15, top } } }) do
+        grid(emit, rows, 2, function(row, u)
+            return radial(a + (u - 0.5) * 0.62 / row[1]) * row[1] + Z * row[2], u == 0.5 and shadow or ivory
+        end)
+    end
+end
+
+-- Lateral thrust is still signed along the original body axes. The center
+-- of each twin ferrule now lies on the sloping skin above the seal.
+local vents = {}
+for i = 5, 8 do
+    local along = i <= 6 and X or Y
+    local across = i <= 6 and Y or X
+    for _, side in ipairs({ -1, 1 }) do
+        local dir = along * side
+        local r = dir + across * (i % 2 == 1 and 1 or -1)
+        local az = math.atan2(r.y * 0.615, r.x)
+        local a = az + r.x * r.y * (i <= 6 and -0.049 or 0.049)
+        vents[#vents + 1] = { index = i, sign = -side, pos = skin(a, 15.54, 1.51), dir = dir, az = a, socket = az }
+    end
+end
+local bells = {}
+for i = 1, 4 do
+    bells[i] = radial(math.rad(i * 90 - 45)) * 25 - Z * 35.54
+end
+local function details(emit)
+    seam(emit, 0, 25)
+    seam(emit, pi, 26.8)
+    inset(emit, pi, 43.6, 18.55, 16.8, 4.64, {
+        { 0, 0.11, ivory },
+        { 0.24, 0.16, shadow },
+        { 0.49, 0.16, shadow },
+        { 0.62, 0.14, ivory },
+    })
+    for _, v in ipairs(vents) do
+        if v.index <= 6 then
+            inset(emit, v.socket, 15.1, 6.6, 3.8, 1.76, {
+                { 0, 0.1, ivory },
+                { 0.37, 0.26, shadow },
+                { 0.58, 0.24, gasket },
+                { 1.19, 0.24, graphite },
+                { 3.8, 0.24, graphite },
+            })
+        end
+        local a = v.az
+        local p = skin(a, 15.1, 0.26)
+        local n = (radial(a) + Z * 0.352):GetNormalized()
+        local across = Z:Cross(n):GetNormalized()
+        local up = n:Cross(across)
+        grid(
+            emit,
+            {
+                { 2.24, 0, gasket },
+                { 2.18, 0.45, steel },
+                { 2.05, 1.13, nickel },
+                { 1.9, 1.31, ivory },
+                { 1.58, 1.31, nickel },
+                { 1.43, 1.15, gasket },
+                { 1.33, 0.23, throat },
+                { 0, 0.22, throat },
+            },
+            20,
+            function(row, u)
+                local t = 2 * pi * u
+                return p + (across * cos(t) + up * sin(t)) * row[1] + n * row[2],
+                    shade(row[3], 0.84 + 0.24 * sin(t) + 0.20 * cos(t - 0.2))
+            end
+        )
+    end
+end
+
+-- Upholstery built around the invisible vehicle seat. The upper bolster and
+-- the head restraint lean back behind the pilot's eye.
+local function curve(x, n)
+    return (x < 0 and -1 or 1) * math.abs(x) ^ n
+end
+local function chair(emit)
+    local leather = Color(85, 75, 66)
+    local function pad(x, y, z, dx, dy, dz, lean)
+        local rows = {
+            { 0, -1, 0.32 },
+            { 0.73, -1, 0.48 },
+            { 0.94, -0.88, 0.65 },
+            { 1, -0.59, 0.86 },
+            { 1, 0.49, 0.95 },
+            { 0.96, 0.79, 1.02 },
+            { 0.86, 0.95, 1.1 },
+            { 0.68, 1, 1.08 },
+            { 0, 1, 0.97 },
+        }
+        grid(emit, rows, 32, function(row, u)
+            local t = u * 2 * pi
+            local h = dz * row[2]
+            local p = vec(
+                x - lean * h + dx * row[1] * curve(cos(t), 0.56),
+                y + dy * row[1] * curve(sin(t), 0.56) * (1 - 0.085 * row[2]),
+                z + h
+            )
+            return p, shade(leather, row[3] * (0.82 + 0.19 * cos(t + 0.8)))
+        end)
+    end
+    -- The seat pan ends behind the calves. A narrow pedestal frees the
+    -- floor between the feet and the boarding hatch.
+    pad(-23.3, 0, 40, 4.6, 15.1, 15, 0.14)
+    pad(-20.9, 0, 41, 3.8, 11.7, 12.5, 0.1)
+    pad(-20.1, 0, 58.4, 4.75, 9.3, 6.65, 0.04)
+    pad(-4.9, 0, 23.7, 12.7, 12.2, 4.25, -0.04)
+    for _, sign in ipairs({ -1, 1 }) do
+        pad(-16.1, sign * 13.9, 41.5, 4.1, 2.4, 11.9, 0.17)
+        pad(-5.4, sign * 14.4, 30.5, 11.4, 2.22, 5.19, 0.12)
+    end
+end
+
+local function hatch(b, dt)
     local p = LocalPlayer()
     if not IsValid(p) then
         return
@@ -330,47 +586,47 @@ local function hatch(b)
     local q = b:WorldToLocal(p:EyePos())
     local board = b:GetNWString("v1_phase") == "READY"
         and not p:InVehicle()
-        and q:Length() < 114
+        and q:Length() < 145
+        and q.y > math.abs(q.x) * 0.6
         and not b:GetNWBool("v1_test")
-    if board and (b.v1open or 0) < 0.01 then
-        b.v1door = q.y > 0 and 1 or -1
-    end
-    b.v1open = math.Approach(b.v1open or 0, board and 1 or 0, FrameTime() * 1.75)
+    b.v1open = math.Approach(b.v1open or 0, board and 1 or 0, dt * 1.75)
 end
 local function glazing(b)
-    if #windows == 0 then
+    if #windows == 0 or C.seated() == b then
         return
     end
     local eye = b:WorldToLocal(EyePos())
-    local inside = C.seated() == b or eye:Distance(Z * 72) < 38
+    local az = math.atan2(eye.y, eye.x)
+    local shift = 0.56 * az - 0.46
+    local function sample(v)
+        local p, a = v[1], v[2]
+        local h = (p.z - 28) / 52
+        local outer = 1 - math.max(0, cos(a - az))
+        local band = (a - shift + h * 0.097)
+        local gloss = math.exp(-((band / 0.111) ^ 2)) * 0.5 + math.exp(-(((band - 0.132) / 0.026) ^ 2)) * 0.13
+        local glow = math.min(1, gloss + 0.13 * outer + 0.075 * h)
+        local alpha = math.min(228, 87 + 105 * outer + glow * 121)
+        return Color(22 + 205 * glow, 21 + 202 * glow, 20 + 194 * glow, alpha)
+    end
     render.SetMaterial(panes)
+    local m = Matrix()
+    m:SetTranslation(b:GetPos())
+    m:SetAngles(b:GetAngles())
+    cam.PushModelMatrix(m)
     mesh.Begin(MATERIAL_TRIANGLES, #windows * 2)
-    for _, entry in ipairs(windows) do
-        local q = entry.pts
-        local a, d, c, f = q[1], q[2], q[3], q[4]
-        local n = (d - a):Cross(f - a):GetNormalized()
-        local mid = (a + c) * 0.5
-        local outward = n:Dot((eye - mid):GetNormalized())
-        local strength = math.max(0, n:Dot(vec(0.55, -0.69, 0.47))) ^ 8
-        local rim = (1 - math.abs(outward)) ^ 2
-        local lo = Color(10, 18, 24, 176 + rim * 53)
-        local hi = Color(53 + strength * 72, 66 + strength * 70, 78 + strength * 69, 195 + rim * 44)
-        if inside then
-            lo = Color(57, 111, 146, 8)
-            hi = Color(107, 163, 199, 13)
-        elseif outward < 0 then
-            lo, hi = Color(9, 18, 23, 222), Color(14, 26, 39, 218)
+    for _, w in ipairs(windows) do
+        for _, v in ipairs(w) do
+            if v.epoch ~= eye then
+                v.epoch = eye
+                v.tint = sample(v)
+            end
         end
-        if entry.main and math.abs(entry.side) > 24 and entry.side * (b.v1door or 1) > 0 then
-            local r = (b.v1open or 0) * 0.95
-            a = LerpVector(r, a, f)
-            d = LerpVector(r, d, c)
-        end
-        panel(b:LocalToWorld(a), b:LocalToWorld(d), b:LocalToWorld(c), b:LocalToWorld(f), lo, lo, hi, hi)
+        panel(w[1][1], w[2][1], w[3][1], w[4][1], w[1].tint, w[2].tint, w[3].tint, w[4].tint)
     end
     mesh.End()
+    cam.PopModelMatrix()
 end
--- Soft contact shading follows the brush directly under the bay and shoes.
+-- Soft contact shading follows the brush directly under the capsule and shoes.
 -- The physics cube otherwise casts a hard, square shadow through the nozzles.
 local function contactShadow(p, radius, clearance, opacity)
     local tr = util.TraceLine({ start = p + Z * 6, endpos = p - Z * (clearance + 2), mask = MASK_SOLID_BRUSHONLY })
@@ -425,127 +681,246 @@ hook.Add("PostDrawTranslucentRenderables", "VOne.Glass", function(depth, sky)
     contacts(C.body)
     glazing(C.body)
 end)
--- Each turned component has a single continuous profile. Adjacent faces
--- share the very same rim, including the return into the bell's throat.
-local titanium = Color(131, 150, 166)
-local carbon = Color(36, 48, 61)
-local rubber = Color(19, 24, 31)
-local throat = Color(6, 10, 16)
-local bellProfile = {
-    { 0, -20.4, deep },
-    { 7.25, -20.4, carbon },
-    { 7.25, -25, carbon },
-    { 7, -26, alloy },
-    { 7, -26.55, deep },
-    { 6.7, -27, carbon },
-    { 6.6, -28, steel },
-    { 5.25, -28.65, black },
-    { 4.9, -29.3, alloy },
-    { 4.95, -30, titanium },
-    { 5.32, -31.25, titanium },
-    { 6.27, -33.5, titanium },
-    { 7.23, -36.6, alloy },
-    { 7.80, -39, steel },
-    { 7.95, -39.55, deep },
-    { 8.08, -39.8, carbon },
-    { 8.12, -40.94, alloy },
-    { 7.92, -41.34, steel },
-    { 7.08, -41.34, carbon },
-    { 6.93, -41.01, deep },
-    { 6.64, -39.7, gasket },
-    { 5.52, -36.25, rubber },
-    { 4.68, -33.7, throat },
-    { 3.74, -30.65, throat },
-    { 0, -30.65, throat },
-}
-local shoeProfile = {
-    { 0, -1.75, rubber },
-    { 10.25, -1.75, rubber },
-    { 11, -1.13, rubber },
-    { 11, 1.02, carbon },
-    { 10.62, 1.49, edge },
-    { 9.8, 1.6, carbon },
-    { 5.4, 1.6, rubber },
-    { 4.35, 2.07, edge },
-    { 3.92, 2.95, carbon },
-    { 3.45, 3.74, deep },
-    { 2.5, 4.14, gasket },
-    { 0, 4.14, gasket },
-}
-local pinProfile = {
-    { 0, -3.42, steel },
-    { 1.17, -3.42, alloy },
-    { 1.68, -3.07, deep },
-    { 1.68, 3.07, alloy },
-    { 1.17, 3.42, steel },
-    { 0, 3.42, steel },
-}
-local function lathe(rows, segments)
-    local obj = Mesh()
-    mesh.Begin(obj, MATERIAL_TRIANGLES, 2 * (#rows - 1) * segments)
-    for k = 0, segments - 1 do
-        local x, y = 2 * math.pi * k / segments, 2 * math.pi * (k + 1) / segments
-        local u, v = radial(x), radial(y)
-        for i = 1, #rows - 1 do
-            local a, c = rows[i], rows[i + 1]
-            local ax, ay = u * a[1] + Z * a[2], v * a[1] + Z * a[2]
-            local bx, by = u * c[1] + Z * c[2], v * c[1] + Z * c[2]
-            local function brushed(theta)
-                local f = 0.80 + 0.25 * math.cos(theta + 0.87) + 0.27 * math.max(0, math.cos(theta - 0.35)) ^ 13
-                if a[2] == c[2] then
-                    f = 0.8
-                end
-                return shade(a[3], f)
+-- Profiles are in part coordinates. The bell includes the throat and the
+-- inside return of the rolled lip. Its exit stays at the old plume origin.
+local function turned(rows, n, exponent)
+    return bake(function(emit)
+        grid(emit, rows, n, function(row, u)
+            local a = u * 2 * pi
+            local x, y = cos(a), sin(a)
+            if exponent then
+                x, y = curve(x, exponent), curve(y, exponent)
             end
-            local l, r = brushed(x), brushed(y)
-            panel(ax, ay, by, bx, l, r, r, l)
-        end
+            local spec = math.max(0, cos(a - 0.18)) ^ 20 + 0.54 * math.max(0, cos(a + 1.93)) ^ 26
+            local f = 0.845 + 0.22 * cos(a + 0.7) + spec * (row[4] or 0.48)
+            if row[1] == 0 then
+                f = 0.84
+            end
+            return vec(x * row[1], y * row[1], row[2]), shade(row[3], f)
+        end)
+    end)
+end
+local function nozzle()
+    return turned({
+        { 0, 20.7, gasket },
+        { 12.3, 20.7, shadow },
+        { 12.1, 17, shadow },
+        { 10.4, 16.58, steel },
+        { 9.1, 16.45, gasket },
+        { 7.8, 16.39, gasket },
+        { 7.7, 15.92, steel },
+        { 7.46, 15.52, nickel },
+        { 7.46, 12.25, steel },
+        { 7.6, 11.9, graphite },
+        { 7.9, 11.62, nickel },
+        { 8.38, 10.6, steel },
+        { 9.72, 7.8, steel },
+        { 11.06, 4.55, steel },
+        { 12.06, 1.3, steel },
+        { 12.15, 0.78, graphite },
+        { 12.42, 0.66, nickel },
+        { 12.42, 0.16, steel },
+        { 12.15, 0, ivory },
+        { 11.7, 0, steel },
+        { 11.46, 0.28, gasket },
+        { 11.17, 1.18, graphite, 0.12 },
+        { 9.61, 6.45, gasket },
+        { 6.81, 11.5, throat },
+        { 5.82, 14.4, throat },
+        { 0, 14.4, throat },
+    }, 48)
+end
+local function mechanism()
+    local tire = Color(33, 31, 29)
+    local metal = Color(75, 70, 65)
+    local satin = Color(196, 186, 174)
+    local function shaft(color)
+        return turned({
+            { 0, 0, gasket },
+            { 0.85, 0, steel },
+            { 1, 0.03, color },
+            { 1, 0.94, color },
+            { 0.91, 1, steel },
+            { 0, 1, gasket },
+        }, 18)
     end
-    mesh.End()
-    return obj
+    return {
+        bell = nozzle(),
+        foot = turned({
+            { 0, -1.7, metal, 0 },
+            { 9.95, -1.7, metal, 0.05 },
+            { 10.08, -1.67, steel },
+            { 10.3, -1.69, tire },
+            { 10.89, -1.69, tire },
+            { 11.19, -1.32, tire },
+            { 11.3, -0.65, gasket },
+            { 11.3, -0.48, steel },
+            { 11.17, 0.04, metal },
+            { 9.05, 4.18, metal },
+            { 8.56, 4.68, steel },
+            { 7.7, 4.82, metal },
+            { 3.98, 4.82, graphite },
+            { 3.74, 4.88, gasket },
+            { 0, 4.88, gasket },
+        }, 40, 0.64),
+        pin = turned({
+            { 0, -1, nickel },
+            { 0.5, -1, nickel },
+            { 0.61, -0.96, graphite },
+            { 0.66, -0.93, gasket },
+            { 0.88, -0.93, metal },
+            { 1, -0.82, steel },
+            { 1, 0.82, metal },
+            { 0.88, 0.93, graphite },
+            { 0.66, 0.93, gasket },
+            { 0.61, 0.96, steel },
+            { 0.5, 1, satin },
+            { 0, 1, nickel },
+        }, 28),
+        rail = turned({
+            { 0, 0, graphite },
+            { 0.89, 0, steel },
+            { 1, 0.04, metal },
+            { 1, 0.14, metal },
+            { 0.81, 0.93, graphite },
+            { 0.79, 1, metal },
+            { 0, 1, gasket },
+        }, 24, 0.28),
+        cylinder = turned({
+            { 0, 0, gasket },
+            { 0.74, 0, steel },
+            { 0.94, 0.047, graphite },
+            { 0.94, 0.098, steel },
+            { 1, 0.11, satin },
+            { 1, 0.135, steel },
+            { 1, 0.16, satin },
+            { 1, 0.84, nickel },
+            { 1, 0.87, steel },
+            { 0.96, 0.92, satin },
+            { 0.71, 0.97, steel },
+            { 0.65, 1, gasket },
+            { 0, 1, gasket },
+        }, 24),
+        shaft = shaft(satin),
+        link = shaft(graphite),
+        socket = turned({
+            { 0, 0, gasket },
+            { 0.96, 0, graphite },
+            { 1, 0.05, metal },
+            { 0.63, 0.92, metal },
+            { 0.57, 1, graphite },
+            { 0, 1, gasket },
+        }, 24, 0.42),
+    }
 end
--- Each bidirectional Wire thruster has two outlets. Local +X/+Y force
--- exhausts on its negative side. Both exits share one physical command.
-local vents = {}
-for i = 5, 8 do
-    local along = i <= 6 and X or Y
-    local across = i <= 6 and Y or X
-    for _, side in ipairs({ -1, 1 }) do
-        local dir = along * side
-        local pos = dir * 51.3 + across * (i % 2 == 1 and 29 or -29) + Z * 4
-        vents[#vents + 1] = { index = i, sign = -side, pos = pos, dir = dir, angle = Angle(90, dir:Angle().y, 0) }
-    end
-end
-local bells = {}
-for i = 1, 4 do
-    bells[i] = radial(math.rad(i * 90 - 45)) * 25 - Z * 35.54
-end
-local bell, shoeMesh, pin, port, leg, ram, band, ventMesh
-local function component(b, obj, p, a, scale)
+local function component(b, parts, p, a, scale)
     local m = Matrix()
     m:SetTranslation(b:LocalToWorld(p))
     m:SetAngles(b:LocalToWorldAngles(a))
     if scale then
         m:Scale(scale)
     end
-    render.SetMaterial(paintMat)
     cam.PushModelMatrix(m)
-    obj:Draw()
-    cam.PopModelMatrix()
-end
-local shell
-local function drawHull(b)
-    if not shell then
-        shell = bake()
+    for _, obj in ipairs(parts) do
+        obj:Draw()
     end
-    local m = Matrix()
-    m:SetTranslation(b:GetPos())
-    m:SetAngles(b:GetAngles())
-    render.SetMaterial(paintMat)
-    cam.PushModelMatrix(m)
-    shell:Draw()
     cam.PopModelMatrix()
 end
+local function rod(b, part, p, q, width, depth)
+    local d = q - p
+    local a = d:Angle()
+    a.p = a.p + 90
+    component(b, part, p, a, vec(depth or width, width, d:Length()))
+end
+local function leg(b, parts, i, extension)
+    local az = i * 90 - 45
+    local r = radial(math.rad(az))
+    local t = Z:Cross(r)
+    local folded = 1 - extension
+    local hub = r * (58.5 + 4.4 * folded) + Z * (-3.35 + 9.25 * folded)
+    local reach = b:GetNWFloat("v1_span", 98) - 58.5
+    local drop = 41.7
+    -- Swing outward first, then telescope along the slope of the cabin.
+    -- Cant each stowed shoe away from the perimeter of the windscreen.
+    local yaw = az + (i % 2 == 1 and 1 or -1) * 13 * folded
+    local endDir = radial(math.rad(yaw))
+    local stowed = endDir * (shellRadius(76) + 5.2) + Z * 76
+    local rise = stowed - hub
+    local theta = Lerp(extension, math.atan2(rise:Dot(r), rise.z), pi - math.atan2(reach, drop))
+    local length = Lerp(extension, math.sqrt(rise:Dot(r) ^ 2 + rise.z ^ 2), math.sqrt(reach ^ 2 + drop ^ 2))
+    local foot = hub + (r * sin(theta) + Z * cos(theta)) * length + t * rise:Dot(t) * folded
+    local contact = Angle(0, yaw, 0)
+    contact:RotateAroundAxis(Z:Cross(endDir), -109.4 * folded)
+    local pad = b:GetNWEntity("v1_pad" .. i)
+    if extension > 0.999 and IsValid(pad) then
+        local padAngle = b:WorldToLocalAngles(pad:GetAngles())
+        local anchor = b:WorldToLocal(pad:GetPos()) + padAngle:Up() * 3.2
+        if anchor:DistToSqr(foot) < 36 then
+            foot, contact = anchor, padAngle
+        end
+    end
+    local axis = (foot - hub):GetNormalized()
+    local side = (t - axis * t:Dot(axis)):GetNormalized()
+    local normal = side:Cross(axis)
+    local function pivot(p, size, half)
+        local a = side:Angle()
+        a.p = a.p + 90
+        component(b, parts.pin, p, a, vec(size, size, half))
+    end
+    local base = r * (49.6 + 5 * folded) + Z * (-6.8 + 10.1 * folded)
+    rod(b, parts.socket, base, hub, 5.25, 5.6)
+    rod(b, parts.rail, hub, foot, 2.7, 3.54)
+    pivot(hub, 4.14, 6.05)
+    pivot(foot, 2.65, 3.53)
+    component(b, parts.foot, foot - contact:Up() * 3.2, contact)
+    local joint = LerpVector(0.61, hub, foot) + normal * 1.4
+    local insetMount = LerpVector(extension, hub + normal * 1.36 + axis * 4.45, r * 43.5 - Z * 13.9)
+    for _, s in ipairs({ -1, 1 }) do
+        local offset = side * s * 3.58
+        local elbow = joint + offset
+        local anchor = insetMount + offset
+        local root = hub + axis * 3.8 + normal * 1.5 + offset
+        if extension > 0.06 then
+            local endPoint = LerpVector(math.Clamp((extension - 0.06) * 3, 0, 1), elbow, anchor)
+            rod(b, parts.link, endPoint, elbow, 1.05)
+        end
+        local middle = LerpVector(0.59, root, elbow)
+        rod(b, parts.cylinder, root, middle, 1.98)
+        rod(b, parts.shaft, LerpVector(0.56, root, elbow), elbow, 1.03)
+    end
+    pivot(joint, 2.41, 5.28)
+    pivot(insetMount, 2.22, 4.75)
+end
+local function interior(b, parts)
+    -- Low-profile boxes behind the live faces. Leave a central footwell,
+    -- with the control columns outboard of both knees.
+    local function block(p, half, color, a)
+        render.DrawBox(b:LocalToWorld(p), b:LocalToWorldAngles(a or angle_zero), -half, half, color)
+    end
+    for _, screen in ipairs(C.displays) do
+        local back = screen.center + screen.aim:Forward() * 2.45
+        rod(b, parts.rail, back, vec(29, screen.side * 24, 9), 1.27, 1.42)
+    end
+    render.SetColorMaterial()
+    block(vec(-8, 0, 14.25), vec(8.8, 8, 6.5), graphite)
+    -- Match the boot sole in the Nova sitting pose. Support both heels,
+    -- with the forward end of the tread raised under the toes.
+    local slope = Angle(-10.4, 0, 0)
+    local step = vec(18, 0, 11.44)
+    block(step, vec(9.2, 11, 2.96), graphite, slope)
+    for i = -3, 3 do
+        block(step + slope:Forward() * (i * 2.35) + slope:Up() * 3.04, vec(0.31, 10.6, 0.12), gasket, slope)
+    end
+    for _, screen in ipairs(C.displays) do
+        local f = screen.aim:Forward()
+        local w, h = C.w * C.units / 2, C.h * C.units / 2
+        block(screen.center + f * 0.49, vec(0.43, w + 0.49, h + 0.5), gasket, screen.aim)
+        block(screen.center + f * 0.83, vec(0.21, w + 0.51, h + 0.52), steel, screen.aim)
+        block(screen.center + f * 1.25, vec(0.34, w + 0.09, h + 0.1), graphite, screen.aim)
+    end
+end
+
+local shell, doorPanel, seatMesh, parts
 local function paint(b)
     local down = b:GetNWBool("v1_down")
     local now = CurTime()
@@ -554,128 +929,38 @@ local function paint(b)
     if down then
         b.v1gear = math.Approach(b.v1gear or 1, 1, dt * 1.32)
     else
-        -- Reference the server clock even when the frame rate varies.
         b.v1gear = math.Clamp((b:GetNWFloat("v1_foldEnd", 0) - now) / 0.75, 0, 1)
     end
     local extension = b.v1gear ^ 2 * (3 - 2 * b.v1gear)
-    local function w(p)
-        return b:LocalToWorld(p)
+    if not shell then
+        parts = mechanism()
+        seatMesh = bake(chair)
+        doorPanel = bake(door)
+        shell = bake(function(emit)
+            cabin(emit)
+            details(emit)
+        end)
     end
-    local function box(p, v, col, a)
-        render.DrawBox(w(p), b:LocalToWorldAngles(a or angle_zero), -v * 0.5, v * 0.5, col)
+    hatch(b, dt)
+    render.SetMaterial(paintMat)
+    component(b, shell, vector_origin, angle_zero)
+    local slide = b.v1open ^ 2 * (3 - 2 * b.v1open)
+    component(
+        b,
+        doorPanel,
+        vector_origin,
+        Angle(0, slide * travel, 0),
+        vec(1 + slide * 0.044, 1 + slide * 0.044, 1)
+    )
+    component(b, seatMesh, vector_origin, angle_zero)
+    interior(b, parts)
+    if C.seated() == b then
+        return
     end
-    local function rod(p, q, size, obj)
-        local d = q - p
-        local a = d:Angle()
-        a.p = a.p + 90
-        component(b, obj, p, a, vec(size, size, d:Length()))
-    end
-    if not bell then
-        bell = lathe(bellProfile, 48)
-        ventMesh = lathe({
-            { 0, -7, gasket },
-            { 2.54, -7, carbon },
-            { 2.54, -1.2, edge },
-            { 2.35, -0.32, alloy },
-            { 2.14, 0, titanium },
-            { 1.78, 0, edge },
-            { 1.55, -0.39, throat },
-            { 0, -0.39, throat },
-        }, 18)
-        shoeMesh = lathe(shoeProfile, 36)
-        pin = lathe(pinProfile, 16)
-        local function tube(c)
-            return lathe({ { 0, 0, black }, { 1, 0, c }, { 1, 1, black }, { 0, 1, black } }, 20)
-        end
-        leg = tube(Color(41, 44, 48))
-        ram = tube(Color(72, 79, 85))
-        band = tube(Color(131, 139, 145))
-        port = lathe({
-            { 0, 0, pearl },
-            { 8.9, 0, pearl },
-            { 8.9, 10.6, ceramic },
-            { 8.4, 11.3, pearlShade },
-            { 8.1, 11.5, alloy },
-            { 7.55, 11.5, gasket },
-            { 7.05, 11, edge },
-            { 6.7, 10.65, black },
-            { 0, 10.65, black },
-        }, 40)
-    end
-    hatch(b)
-    drawHull(b)
-    for _, v in ipairs(vents) do
-        component(b, ventMesh, v.pos, v.angle)
-    end
-    -- Opposed fork braces share the ankle of each telescoping leg. The
-    -- deployed pivot is exactly 3.2 units above the physical pad center.
-    local reach = b:GetNWFloat("v1_span", 98) - 55
-    local length = math.sqrt(reach ^ 2 + 58.05 ^ 2)
-    local theta = Lerp(extension, math.rad(-12), math.pi - math.atan2(reach, 58.05))
-    local span = Lerp(extension ^ 2.4, 22, length)
-    for i = 0, 3 do
-        local az = i * 90 + 45
-        local r = radial(math.rad(az))
-        local t = vec(-r.y, r.x, 0)
-        local spin = Angle(0, az, 0)
-        component(b, bell, r * 25 + Z * 5.8, spin)
-        local hub = r * 55 + Z * 13
-        local axis = r * math.sin(theta) + Z * math.cos(theta)
-        local foot = hub + axis * span
-        local contact = Angle(0, az, 0)
-        contact:RotateAroundAxis(t, -90 * (1 - extension))
-        -- Weld compliance lets the four plates settle independently. Tie each
-        -- piston and its round shoe to the actual plate after deployment.
-        local pad = b:GetNWEntity("v1_pad" .. (i + 1))
-        if extension > 0.999 and IsValid(pad) then
-            local padCenter = b:WorldToLocal(pad:GetPos())
-            local padAngle = b:WorldToLocalAngles(pad:GetAngles())
-            local anchor = padCenter + padAngle:Up() * 3.2
-            if anchor:DistToSqr(foot) < 36 then
-                foot = anchor
-                axis = (foot - hub):GetNormalized()
-                contact = padAngle
-            end
-        end
-        local function along(f)
-            return LerpVector(f, hub, foot)
-        end
-        local joint = along(0.77)
-        render.SetColorMaterial()
-        box(hub - r * 1.6, vec(9.4, 12, 8), gasket, spin)
-        box(hub - r * 1.6 + Z * 3.95, vec(9.4, 11.8, 0.85), edge, spin)
-        rod(hub, foot, 2.24, ram)
-        rod(along(0.075), joint, 3.8, leg)
-        for _, f in ipairs({ 0.087, 0.30, 0.53, 0.754 }) do
-            local mid = along(f)
-            rod(mid - axis * 0.21, mid + axis * 0.21, 3.88, band)
-        end
-        local pivot = Angle(0, az, 90)
-        component(b, pin, foot, pivot)
-        component(b, pin, hub + r * 2.35, pivot, vec(1.34, 1.34, 1.91))
-        for _, s in ipairs({ -1, 1 }) do
-            local mount = r * 54 + t * 13 * s - Z * 10.8
-            local knuckle = joint + t * 2.5 * s
-            rod(mount, knuckle, 1.14, leg)
-            rod(mount, hub + t * 4 * s, 0.8, ram)
-            component(b, pin, mount, pivot, vec(1.2, 1.2, 0.72))
-        end
-        component(b, shoeMesh, foot - contact:Up() * 3.2, contact)
-    end
-    for _, s in ipairs({ -1, 1 }) do
-        component(b, port, vec(-5, 36 * s, 47.5), Angle(90, 90 * s, 0))
-        -- The two monitor trunnions end behind the bezel, outside the display.
-        local axle = C.panel + C.look:Forward() * 1.4 - C.look:Up() * 7.2
-        rod(axle + Y * 31 * s, axle + Y * 36.6 * s, 1.2, ram)
-    end
-    render.SetColorMaterial()
-    box(X * 40.2 + Z * 48.1, vec(0.65, 11, 3.1), gasket)
-    local tilt = C.look
-    local f = tilt:Forward()
-    box(C.panel + f * 1.4, vec(2.6, 63.4, 28.6), black, tilt)
-    box(C.panel + f * 2.95, vec(0.8, 57, 20), deep, tilt)
-    for j = -1, 1, 2 do
-        box(C.panel + f * 1.5 + Y * 31.6 * j, vec(3, 0.8, 17), steel, tilt)
+    render.SetMaterial(paintMat)
+    for i = 1, 4 do
+        component(b, parts.bell, bells[i], Angle(0, i * 90 - 45, 0))
+        leg(b, parts, i, extension)
     end
 end
 local haze = Material("particle/smokesprites_0001")

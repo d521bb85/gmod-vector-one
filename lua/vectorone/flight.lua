@@ -206,6 +206,14 @@ local function attachEngine(c, i, pos, axis, power)
     c.jets[i] = j
     weld(c, j)
 end
+-- The Nova vehicle uses the seated animation with its knees along local +Y.
+-- Leave room below the toes for the footrest and behind the head for the bolster.
+local function fitSeat(c, s)
+    local a = Angle(-7.5, 0, 0)
+    a:RotateAroundAxis(a:Up(), -90)
+    s:SetPos(c.body:LocalToWorld(Vector(-8.5, 0, 19.75)))
+    s:SetAngles(c.body:LocalToWorldAngles(a))
+end
 local function placeSeat(c)
     local s = ents.Create("prop_vehicle_prisoner_pod")
     assert(IsValid(s), "Cannot create pilot seat")
@@ -214,10 +222,7 @@ local function placeSeat(c)
     s:SetKeyValue("vehiclescript", "scripts/vehicles/prisoner_pod.txt")
     s:SetKeyValue("limitview", "0")
     s:SetCreator(c.owner)
-    local a = Angle(-51, 0, 0)
-    a:RotateAroundAxis(a:Up(), -90)
-    s:SetPos(c.body:LocalToWorld(Vector(4, 0, 42)))
-    s:SetAngles(c.body:LocalToWorldAngles(a))
+    fitSeat(c, s)
     s:Spawn()
     s:Activate()
     assert(IsValid(s), "Pilot seat failed to spawn")

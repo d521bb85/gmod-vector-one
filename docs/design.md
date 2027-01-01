@@ -33,7 +33,7 @@ Water, steep slopes and cramped rooms can leave no suitable spawn point. A parke
 
 ![Cockpit on gm_isles with the requested point over water marked in amber and the accepted site on the shore marked in white](images/isles.png)
 
-On `gm_isles`, the amber cross shows the requested point over water. The white marker on shore shows the dry site the server accepted. The blue arrow is the lander.
+In this v0.7.0 map check on `gm_isles`, the amber cross shows the requested point over water. The white marker on shore shows the dry site the server accepted. The blue arrow is the lander.
 
 ### In-game checks for v0.7.0
 
@@ -52,7 +52,7 @@ Uncrewed flights in single-player Sandbox reached **READY** after landing on all
 
 ## From a click to a route
 
-The 1440 × 626 panel sits in cabin coordinates. Its screen projection maps pointer positions to panel pixels. The chart converts those pixels to world X and Y. North is positive Y. The compass converts Source yaw to a clockwise heading with `(90 - yaw) % 360`.
+Two 512 × 604 displays sit on either side of the pilot. Each turns inward by 12 degrees. The client projects each display’s four corners, corrects the horizontal coordinate for depth and interpolates between the upper and lower edges. It accepts a click only on the matching display. The left chart converts pixels to world X and Y. North is positive Y. The compass converts Source yaw to a clockwise heading with `(90 - yaw) % 360`.
 
 The satellite layer uses an orthographic render to a 1024 × 1024 texture. The terrain layer samples a 106 × 90 grid in batches of three rows per frame. Height, surface normal, material and water contents determine the colors. Both views use the same coordinate transform. The server checks clearance independently.
 
@@ -80,7 +80,7 @@ The initial apex is the higher of the destination elevation and launch elevation
 
 Each physics tick adds bounded position and velocity corrections to reference acceleration. The controller accounts for gravity and attached mass, transforms the requested force into body coordinates and mixes it with attitude and angular-rate corrections. Differential main thrust controls pitch and roll. Paired lateral jets combine translation with yaw. Wiremod applies the forces to the welded assembly. The reference never teleports the flight body.
 
-![A pair of lateral jets correcting a simulated disturbance above gm_construct](images/correction.jpg)
+![Pilot view during a course correction over gm_construct](images/correction.jpg)
 
 ## Recovery and limits
 
@@ -92,6 +92,10 @@ The collision hull approximates the visible cabin. Moving objects can enter an a
 
 ## Display and effects
 
+The left display holds the square chart and its layer, center and zoom controls. The right display shows the flight plan and launch control, then a single vertical timeline from liftoff to touchdown. The windscreen shows heading, height above ground, ground speed, vertical speed, pitch and roll. The right display can hide this projection independently.
+
 The server publishes telemetry every 0.08 seconds. A single `v1_timeline` snapshot carries the flight number, display mode, progress, clock and first skipped event. Only an accepted new countdown starts a new flight number. Rerouting and correcting an impact keep the existing number. The client rejects older flights, retains the greatest confirmed progress and advances a damped cursor even while the screen is out of view. Marker speed and frame time are bounded. The clock and labels use the same snapshot. Skipped events stay unlit and a fault freezes the marker.
 
-The visible body uses cached triangle meshes. Each foot follows its physical plate after deployment. The main exhaust reads positive thrust per nozzle. Signed side commands choose between two outlets on each lateral thruster. The server preserves short steering pulses between telemetry samples. All plume, glass and shadow effects are visual only.
+The tapered shell, elliptical crown, glazing surround and bell interiors use cached meshes. The boarding hatch slides along two curved rails when the pilot approaches from the hatch side. The underlying Nova seat has a 7.5-degree recline. The cushion, tread and camera are fitted to the standard seated animation. Custom player models can have different proportions.
+
+The struts pivot outward and telescope up beside the windscreen. Each foot follows its physical plate after deployment. The main exhaust reads positive thrust per nozzle. Signed side commands choose between two outlets on each lateral thruster. The server preserves short steering pulses between telemetry samples. All plume, glass and shadow effects are visual only.
