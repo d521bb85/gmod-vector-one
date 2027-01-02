@@ -68,7 +68,94 @@ local function test(fps)
     timeline.update(s, "6:flight:30000:5:0", now + 0.4)
     assert(s.mode == "fault" and s.value == frozen)
 end
+
+local function near(a, b)
+    assert(math.abs(a - b) < 0.0001, string.format("expected %.5f, got %.5f", b, a))
+end
+
+local function timed(fps)
+    local c = {
+        flight = 8,
+        arc = { liftTime = 1.18, burn = 5.973, turnAt = 20.88, brake = 21.53, total = 27.602 },
+    }
+    local s, now = {}, 0
+    local function sample(phase, t, score)
+        c.phase, c.airtime, c.progress = phase, t, score
+        timeline.mark(c, phase)
+        local packet = timeline.encode(c, 3)
+        now = now + 1 / fps
+        timeline.update(s, packet, now)
+        return packet
+    end
+    local function advance()
+        for _ = 1, 2 * fps do
+            now = now + 1 / fps
+            timeline.update(s, s.packet, now)
+        end
+    end
+    sample("COUNT", 0, 0)
+    assert(not s.marks and timeline.gate(s) == 0)
+    sample("LIFT", 0, 0)
+    local planned = 1.18 + c.arc.total + timeline.approach
+    near(s.marks[2], 1.18 / planned)
+    near(s.marks[4] - s.marks[3], 14.907 / planned)
+    near(s.marks[5] - s.marks[4], 0.65 / planned)
+    -- Refit on delayed release, then consume actual tick times once per gate.
+    sample("LIFT", 1.3, 0.99)
+    c.arc.burn = 5.9
+    sample("BOOST", 1.4, 1)
+    sample("PITCH", 1.7, 1.1)
+    advance()
+    local total = 1.4 + c.arc.total + timeline.approach
+    near(s.marks[2], 1.4 / total)
+    near(s.marks[3], 7.3 / total)
+    local stale = sample("COAST", 7.31, 2)
+    sample("COAST", total / 2, 2.52)
+    advance()
+    near(s.value, 3)
+    near(s.marks[3], 7.31 / total)
+    assert(timeline.gate(s) == 3)
+    local packet = s.packet
+    for _, bad in ipairs({ stale, packet .. ":", "8:flight:39000:16:0:1:2:3:4:5:4:8", "8:flight:30000:17:0" }) do
+        timeline.update(s, bad, now)
+        assert(s.packet == packet)
+    end
+    sample("FLIP", 22.29, 3)
+    sample("BRAKE", 22.94, 4)
+    sample("CAPTURE", 29.01, 5)
+    sample("LAND", 30.72, 5.9)
+    near(s.bounds[6], 29.01 / (29.01 + timeline.approach))
+    sample("LAND", 31.4, 5.9)
+    assert(timeline.gate(s) == 6 and s.target < 6)
+    sample("SETTLE", 31.51, 6)
+    advance()
+    for i, t in ipairs({ 0, 1.4, 7.31, 22.29, 22.94, 29.01, 31.51 }) do
+        near(s.marks[i], t / 31.51)
+    end
+    near(s.value, 6)
+    sample("CAPTURE", 31.8, 6)
+    sample("SETTLE", 32.5, 6)
+    assert(s.elapsed == 31510 and timeline.gate(s) == 7)
+    -- Early return collapses the skipped intervals and keeps the cursor bounded.
+    c.flight = 9
+    sample("COUNT", 0, 0)
+    assert(s.value == 0 and not s.marks)
+    sample("LIFT", 0, 0)
+    c.skippedFrom = 1
+    sample("CAPTURE", 2.4, 5)
+    assert(timeline.gate(s) == 6 and s.value <= 2.1 / fps + 0.000001)
+    advance()
+    for i = 2, 5 do
+        near(s.marks[i], s.marks[6])
+    end
+    local frozen = s.value
+    sample("FAULT", 2.9, 5.2)
+    advance()
+    assert(s.value == frozen)
+end
+
 for _, fps in ipairs({ 20, 30, 60, 144, 240 }) do
     test(fps)
+    timed(fps)
 end
-print("Timeline passed at 20, 30, 60, 144 and 240 FPS.")
+print("Timed and legacy flight timelines passed at 20, 30, 60, 144 and 240 FPS.")

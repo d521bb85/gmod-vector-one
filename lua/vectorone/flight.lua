@@ -350,6 +350,22 @@ local function landing(c, x, y, top, survey, spawn)
             return nil, "UNEVEN GROUND"
         end
     end
+    if survey and not spawn then
+        -- A flat footprint can still leave the wider brake-to-landing
+        -- handoff inside a wall. Let the site search continue in that case.
+        local exit = Vector(x, y, zmax + groundOffset + 76)
+        local handoff = util.TraceHull({
+            start = exit,
+            endpos = exit,
+            filter = c.parts,
+            mask = mask,
+            mins = Vector(-112, -112, -35),
+            maxs = Vector(112, 112, 122),
+        })
+        if handoff.StartSolid or handoff.Hit or not util.IsInWorld(exit) then
+            return nil, "APPROACH BLOCKED"
+        end
+    end
     return Vector(x, y, zmax)
 end
 local function nearby(c, at, radius, top, spawn)
@@ -444,6 +460,7 @@ function V.spawn(ply, p, test)
     V.remove()
     error(result, 0)
 end
+local timeline = include("vectorone/timeline.lua")
 -- Record the actual transition before the slower telemetry timer samples it.
 local bypass = { LIFT = 1, BOOST = 2, PITCH = 2, COAST = 3, FLIP = 4 }
 local function change(c, phase)
@@ -453,45 +470,62 @@ local function change(c, phase)
         end
         c.phase = phase
         c.clock = CurTime()
+        timeline.mark(c, phase)
         c.body:SetNWString("v1_phase", phase)
         report(phase .. "  " .. tostring(c.body:GetPos()) .. " v " .. tostring(c.ph:GetVelocity()))
     end
 end
-local timeline = include("vectorone/timeline.lua")
 local trajectory = include("vectorone/trajectory.lua")
-local blend, liftProfile, arc = trajectory.blend, trajectory.liftProfile, trajectory.arc
+local blend, liftProfile = trajectory.blend, trajectory.liftProfile
 local sample, steer, attitude = trajectory.sample, trajectory.steer, trajectory.attitude
-local function pathClear(c, r)
-    local last = r.start + Z * groundOffset
-    local n = math.ceil(r.total / 0.12)
-    for i = 1, n do
-        local t = i * r.total / n
-        local center = sample(r, t) + Z * groundOffset
-        local width = t < 0.42 and 106 or 112
-        local sweep = util.TraceHull({
-            start = last,
-            endpos = center,
-            mins = Vector(-width, -width, -35),
-            maxs = Vector(width, width, 122),
-            filter = c.parts,
-            mask = mask,
-        })
-        if sweep.StartSolid or sweep.Hit or not util.IsInWorld(center) then
-            return false
-        end
-        last = center
-    end
-    return true
-end
--- Use the same clearance test for a nominal climb and a delayed handoff.
+local planRoute = include("vectorone/planner.lua")
+-- Validate the actual swept hull. Try the section that blocked the previous
+-- path first, then check every remaining section before approving a route.
 local function fitArc(c, start, goal, peak, initial, entry)
     local top = terrain.ceiling(start + Z * groundOffset)
-    for _, candidate in ipairs(terrain.peaks(start.z, goal.z, peak, top)) do
-        local r = arc(start, goal, candidate, initial, entry)
-        if r and pathClear(c, r) then
-            return r
+    local heights = terrain.peaks(start.z, goal.z, peak, top)
+    local blockedAt
+    local sweep = { filter = c.parts, mask = mask }
+    local narrow, wide = Vector(-106, -106, -35), Vector(-112, -112, -35)
+    local narrowTop, wideTop = Vector(106, 106, 122), Vector(112, 112, 122)
+    local function clear(r)
+        local n = math.ceil(r.total / 0.12)
+        local step = r.total / n
+        local function segment(i, last)
+            local t = i * step
+            local center = sample(r, t) + Z * groundOffset
+            sweep.start, sweep.endpos = last, center
+            sweep.mins = t < 0.42 and narrow or wide
+            sweep.maxs = t < 0.42 and narrowTop or wideTop
+            local hit = util.TraceHull(sweep)
+            if hit.StartSolid or hit.Hit or not util.IsInWorld(center) then
+                blockedAt = i / n
+                return
+            end
+            return center
         end
+        local k, previous
+        if blockedAt then
+            k = clamp(math.floor(blockedAt * n + 0.5), 1, n)
+            previous = segment(k, sample(r, (k - 1) * step) + Z * groundOffset)
+            if not previous then
+                return false
+            end
+        end
+        local last = r.start + Z * groundOffset
+        for i = 1, n do
+            if i == k then
+                last = previous
+            else
+                last = segment(i, last)
+                if not last then
+                    return false
+                end
+            end
+        end
+        return true
     end
+    return planRoute(trajectory, heights, start, goal, peak, initial, entry, clear)
 end
 local function prepare(c, point)
     c.planned = false
@@ -635,10 +669,32 @@ function V.start(c)
     c.error = nil
     change(c, "COUNT")
 end
-local function motors(c, vert, side, lean)
+-- Distribute the air load over the welded masses. A single impulse on
+-- the body creates a moment about the assembly center and wastes side thrust.
+local function resist(e, dv)
+    local ph = IsValid(e) and e:GetPhysicsObject()
+    if IsValid(ph) then
+        ph:ApplyForceCenter(dv * ph:GetMass())
+    end
+end
+local function motors(c, vert, side, lean, drag)
     local ph = c.ph
     local mass = c.baseMass + #c.pads * padMass
     local g = -physenv.GetGravity().z
+    if drag then
+        -- Apply only resistance directly. The Wire jets must produce the
+        -- opposing force, subject to their real limits and current attitude.
+        local dv = drag * engine.TickInterval()
+        resist(c.body, dv)
+        resist(c.shell, dv)
+        for _, jet in ipairs(c.jets) do
+            resist(jet, dv)
+        end
+        for _, plate in ipairs(c.pads) do
+            resist(plate, dv)
+        end
+        side = side - drag
+    end
     local world = side + Z * (vert + g)
     local force = ph:WorldToLocalVector(world) * mass
     local target = ph:WorldToLocalVector((Z + lean):GetNormalized())
@@ -902,7 +958,7 @@ local function tick(c, t)
             or u < r.brake and "FLIP"
             or "BRAKE"
         change(c, phaseName)
-        local free = u >= r.burn + r.cut and u < r.brake - r.light
+        local free = not r.powered and u >= r.burn + r.cut and u < r.brake - r.light
         local gain = free and 1 or 1.35
         local adjust = cap(errorXY * (5.2 * gain) + errorVel * (3.9 * gain), free and 315 or 485)
         if free and errorXY:Length() < 3 and errorVel:Length() < 4 then
@@ -910,15 +966,18 @@ local function tick(c, t)
         end
         side = flat(acc) + adjust
         aZ = acc.z + clamp(posErr.z * 5.2 + dv.z * 4.2, free and -125 or -460, 550)
-        local angle = attitude(r, u)
+        local angle, bank = attitude(r, u)
         lean = r.dir * math.tan(angle) + cap(adjust * 0.00042, 0.13)
+        if r.bend then
+            lean = lean + r.normal * bank
+        end
         if groundClear > 78 and u < r.top then
             gear(c, false)
         end
         -- Open the legs as the landing burn arrests the descent, leaving
         -- the full mechanical stroke plus a margin before ground contact.
         local stroke = clamp((r.total - r.brake) * 0.46, 0.06, max(0.06, r.total - r.brake - 0.74))
-        if u > r.brake + stroke then
+        if u > r.brake + stroke and (not r.powered or u > r.total - 1.65) then
             gear(c, true)
         end
         -- A shove near the end of the arc may leave too little room for
@@ -1038,7 +1097,8 @@ local function tick(c, t)
             end
         end
     else
-        motors(c, aZ, side, lean)
+        local drag = not c.final and r.powered and trajectory.drag(r, v)
+        motors(c, aZ, side, lean, drag)
     end
     if c.testing and t > (c.nextLog or 0) then
         c.nextLog = t + 0.12
@@ -1199,8 +1259,9 @@ local function state()
     elseif c.arc and phase ~= "READY" and phase ~= "FAULT" and phase ~= "SETTLE" then
         local time = c.release and CurTime() - c.release or min(0, c.airtime - c.arc.liftTime)
         local gap = max(0, p.z - groundOffset - c.goal.z)
-        local remaining = math.log(1 + min(gap, 76) / 3.3) * 0.59
-        eta = c.final and max(remaining + max(gap - 76, 0) / 360, range / 240) or max(0, c.arc.total - time) + 1.88
+        local remaining = timeline.approach * math.log(1 + min(gap, 76) / 3.3) / math.log(1 + 76 / 3.3)
+        eta = c.final and max(remaining + max(gap - 76, 0) / 360, range / 240)
+            or max(0, c.arc.total - time) + timeline.approach
     end
     b:SetNWBool("v1_trim", (c.recovery or 0) > CurTime())
     b:SetNWFloat("v1_cross", c.cross or 0)
@@ -1242,6 +1303,8 @@ local function state()
     b:SetNWVector("v1_goal", c.goal)
     b:SetNWVector("v1_wanted", c.request or c.goal)
     b:SetNWVector("v1_start", c.start)
+    b:SetNWFloat("v1_bend", c.arc and c.arc.bend or 0)
+    b:SetNWBool("v1_powered", c.arc and c.arc.powered or false)
     b:SetNWBool("v1_planned", c.planned or false)
     b:SetNWBool("v1_chosen", c.request ~= nil)
     b:SetNWBool("v1_test", c.testing or false)

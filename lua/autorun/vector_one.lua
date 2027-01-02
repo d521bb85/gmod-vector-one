@@ -7,6 +7,7 @@ if SERVER then
     AddCSLuaFile("vectorone/terrain.lua")
     AddCSLuaFile("vectorone/timeline.lua")
     AddCSLuaFile("vectorone/flightdata.lua")
+    AddCSLuaFile("vectorone/cameras.lua")
     AddCSLuaFile("vectorone/cockpit.lua")
     AddCSLuaFile("vectorone/structure.lua")
     include("vectorone/flight.lua")

@@ -44,12 +44,13 @@ assert(boot(true, "custom_valley", "sandbox", false) == "vectorone/structure.lua
 assert(boot(true, "gm_construct", "other", true) == "")
 assert(
     boot(true, "gm_construct", "sandbox", true)
-        == "self,vectorone/terrain.lua,vectorone/timeline.lua,vectorone/flightdata.lua,vectorone/cockpit.lua,vectorone/structure.lua,vectorone/flight.lua"
+        == "self,vectorone/terrain.lua,vectorone/timeline.lua,vectorone/flightdata.lua,vectorone/cameras.lua,vectorone/cockpit.lua,vectorone/structure.lua,vectorone/flight.lua"
 )
 assert(boot(true, "gm_construct", "sandbox", false) == "vectorone/structure.lua,vectorone/cockpit.lua")
 print("Map, mode and realm guards passed.")
 
 dofile("tests/timeline.lua")
+dofile("tests/cameras.lua")
 local V = {}
 V.__index = V
 local function vec(x, y, z)
@@ -496,6 +497,8 @@ assert(addon.spawnSite(c, zero, vec(1, 0, 0)).x >= 330, "check clearance outside
 shelter = false
 roof, stepped = 4000, true
 assert(addon.plan(c, goal), "lower sky sector")
+stepped = false
+dofile("tests/planner.lua")(env, traj, addon, c, vec, close)
 water = true
 assert(not addon.spawnSite(c, zero, vec(1, 0, 0)) and not addon.plan(c, goal))
 print("Map bounds, elevated floors, deep valleys, stepped sky, water and headroom passed.")

@@ -6,6 +6,7 @@ local C = VectorOneView
 if not C then
     return
 end
+include("vectorone/cameras.lua")
 local flightData = include("vectorone/flightdata.lua")
 local fmt = string.format
 local clamp = math.Clamp
@@ -91,14 +92,15 @@ local function polygon(points, col)
     surface.SetDrawColor(col)
     surface.DrawPoly(points)
 end
-local function stroke(x1, y1, x2, y2, w, col)
+local function stroke(x1, y1, x2, y2, w, col, paint)
+    paint = paint or polygon
     local x, y = x2 - x1, y2 - y1
     local len = math.sqrt(x * x + y * y)
     if len < 0.01 then
         return
     end
     local a, b = -y * w * 0.5 / len, x * w * 0.5 / len
-    polygon({
+    paint({
         { x = x1 + a, y = y1 + b },
         { x = x1 - a, y = y1 - b },
         { x = x2 - a, y = y2 - b },
@@ -110,19 +112,21 @@ local function circ(x, y, r, col, n)
         surface.DrawCircle(x, y, r + k, col.r, col.g, col.b, col.a)
     end
 end
-local function dot(x, y, r, col)
+local function dot(x, y, r, col, paint)
+    paint = paint or polygon
     local p = {}
     for i = 0, 31 do
         local a = i * math.pi / 16
         p[#p + 1] = { x = x + r * math.cos(a), y = y + r * math.sin(a) }
     end
-    polygon(p, col)
+    paint(p, col)
 end
-local function reticle(x, y, r, g, col)
-    box(x - r, y - 1, r - g, 2, col)
-    box(x + g, y - 1, r - g, 2, col)
-    box(x - 1, y - r, 2, r - g, col)
-    box(x - 1, y + g, 2, r - g, col)
+local function reticle(x, y, r, g, col, fill)
+    fill = fill or box
+    fill(x - r, y - 1, r - g, 2, col)
+    fill(x + g, y - 1, r - g, 2, col)
+    fill(x - 1, y - r, 2, r - g, col)
+    fill(x - 1, y + g, 2, r - g, col)
 end
 local function one(x)
     return fmt("%.1f", math.abs(x) < 0.05 and 0 or x)
@@ -144,6 +148,7 @@ local function looking()
     return math.abs(gazeX) + math.abs(gazeY) > 0.3 or input.IsKeyDown(KEY_LALT)
 end
 local function camera(b)
+    local aspect = ScrW() / ScrH()
     local p = b:LocalToWorld(C.eye)
     local a = b:LocalToWorldAngles(C.look)
     if looking() then
@@ -153,7 +158,9 @@ local function camera(b)
     return {
         origin = p,
         angles = a,
-        fov = math.max(84, math.deg(2 * math.atan(0.502 * ScrW() / ScrH()))),
+        -- Source scales horizontal FOV from a 4:3 base. Keep the outboard
+        -- screen in frame on narrower displays and the buttons on ultrawide.
+        fov = math.max(84, math.deg(2 * math.atan(math.max(0.502 * aspect, 1.58 / aspect)))),
         -- Keep the seated body in view when looking down. Start the view
         -- beyond the head and glasses without hiding the forearms or screens.
         znear = 9,
@@ -198,42 +205,87 @@ local terrain = include("vectorone/terrain.lua")
 local map = { x = 0, y = 0, span = 360, pending = true }
 local mx, my, mw, mh = 0, 0, C.w, 408
 local midX, midY = mw / 2, mh / 2
-local cols, rows = 252, 102
-local rt = GetRenderTarget("vone_terrain_wide_v1", 1024, 512)
-local imageMat = CreateMaterial("vone_terrain_wide_v1_mat", "UnlitGeneric", {
-    ["$basetexture"] = rt:GetName(),
-    ["$vertexcolor"] = 1,
-    ["$vertexalpha"] = 1,
-    ["$ignorez"] = 0,
-    ["$nolod"] = 1,
-})
+-- View coordinates change immediately. The two detail textures retain
+-- their own world bounds so a drag can reuse the last complete preview.
+local function layer(name, tw, th, w, h)
+    local rt = GetRenderTarget("vone_map_" .. name, tw, th)
+    local material = CreateMaterial("vone_chart_" .. name, "UnlitGeneric", {
+        ["$basetexture"] = rt:GetName(),
+        ["$vertexcolor"] = 1,
+        ["$vertexalpha"] = 1,
+        ["$ignorez"] = 0,
+        ["$nolod"] = 1,
+    })
+    return { rt = rt, material = material, tw = tw, th = th, w = w, h = h }
+end
+local overview = layer("overview", 64, 64, 64, 64)
+local front = layer("a", 1024, 512, mw, mh)
+local back = layer("b", 1024, 512, mw, mh)
+
+local function drawLayer(image)
+    if not image.ready then
+        return
+    end
+    local scale = mh / map.span
+    local px = image.span / image.h * scale
+    local left = midX + (image.x - map.x) * scale - image.w * px / 2
+    local top = midY + (map.y - image.y) * scale - image.h * px / 2
+    local x, y = math.max(0, left), math.max(0, top)
+    local r, bottom = math.min(mw, left + image.w * px), math.min(mh, top + image.h * px)
+    if r <= x or bottom <= y then
+        return
+    end
+    local w, h = image.tw * px, image.th * px
+    surface.SetMaterial(image.material)
+    surface.DrawTexturedRectUV(
+        x,
+        y,
+        r - x,
+        bottom - y,
+        (x - left) / w,
+        (y - top) / h,
+        (r - left) / w,
+        (bottom - top) / h
+    )
+end
 local function pixel(p)
-    local px = midX + (p.x - map.x) * mh / map.span
-    local py = midY - (p.y - map.y) * mh / map.span
-    return clamp(px, 20, mw - 20), clamp(py, 20, mh - 20), px < 0 or px > mw or py < 0 or py > mh
+    return midX + (p.x - map.x) * mh / map.span, midY - (p.y - map.y) * mh / map.span
 end
 local function world(x, y)
     return map.x + (x - midX) * map.span / mh, map.y - (y - midY) * map.span / mh
 end
 local function move(x, y, range)
     local bounds = terrain.bounds()
-    map.x = clamp(x, bounds.low.x, bounds.high.x)
-    map.y = clamp(y, bounds.low.y, bounds.high.y)
-    map.span = clamp(range, 360, bounds.span)
+    x = clamp(x, bounds.low.x, bounds.high.x)
+    y = clamp(y, bounds.low.y, bounds.high.y)
+    range = clamp(range, 360, bounds.span)
+    if x == map.x and y == map.y and range == map.span then
+        return
+    end
+    map.x, map.y, map.span = x, y, range
     map.pending = true
+    map.refreshAt = SysTime() + 0.075
 end
+-- Solve for the new center with the grabbed world point fixed to the pointer.
+local function anchor(u, v, x, y, span)
+    span = clamp(span, 360, terrain.bounds().span)
+    move(u - (x - midX) * span / mh, v + (y - midY) * span / mh, span)
+end
+
 local surveyMask = bit.bor(MASK_SOLID_BRUSHONLY, CONTENTS_WATER, CONTENTS_WINDOW)
-local function scan(y, step)
+local function scan(image, size)
     local prev
-    local size = step * 4
-    local heightPixels = math.min(size, mh - y * 4)
-    for x = 0, cols - 1, step do
-        local u, v = world(x * 4 + size / 2, y * 4 + heightPixels / 2)
+    local y = image.row
+    local heightPixels = math.min(size, image.h - y)
+    local units = image.span / image.h
+    local v = image.y - (y + heightPixels / 2 - image.h / 2) * units
+    for x = 0, image.w - 1, size do
+        local u = image.x + (x + size / 2 - image.w / 2) * units
         local tr = terrain.column(map.survey, u, v, surveyMask)
         local height = tr.HitPos.z
         local normal = tr.HitNormal
         local light = clamp(0.62 + 0.28 * normal.z + 0.20 * normal.y + 0.12 * normal.x, 0.4, 1)
-        local k = clamp(0.19 + (height - map.survey.origin.z) / math.max(600, map.span * 0.3), 0, 1)
+        local k = clamp(0.19 + (height - map.survey.origin.z) / math.max(600, image.span * 0.3), 0, 1)
         local r, g, b = 38 + 120 * k, 62 + 121 * k, 81 + 123 * k
         if tr.MatType == MAT_GRASS or tr.MatType == MAT_DIRT then
             r, g, b = 34 + 54 * k, 72 + 74 * k, 77 + 69 * k
@@ -241,7 +293,7 @@ local function scan(y, step)
         if bit.band(tr.Contents or 0, CONTENTS_WATER) ~= 0 then
             r, g, b = 13, 47, 77
         end
-        if prev and math.abs(prev - height) > map.span * 0.012 then
+        if prev and math.abs(prev - height) > image.span * 0.012 then
             light = light * 0.63
         end
         if tr.StartSolid or tr.HitSky or not tr.Hit then
@@ -249,7 +301,7 @@ local function scan(y, step)
         end
         prev = height
         surface.SetDrawColor(r * light, g * light, b * light, 255)
-        surface.DrawRect(x * 4, y * 4, size, heightPixels)
+        surface.DrawRect(x, y, size, heightPixels)
     end
 end
 local function review(b)
@@ -258,50 +310,20 @@ local function review(b)
         return report
     end
 end
-hook.Add("RenderScene", "VOne.Survey", function()
-    local b = C.body
-    if not IsValid(b) or (not b:GetNWBool("v1_test") and EyePos():DistToSqr(b:GetPos()) > 1500 ^ 2) then
-        return
-    end
-    local mode = stage(b)
-    -- Cancelling a countdown should preserve the current chart and zoom.
-    -- Defer the next survey until the landing report is dismissed.
-    if mode ~= "READY" or review(b) then
-        if mode ~= "COUNT" then
-            map.body = nil
-        end
-        return
-    end
-    local deadline = SysTime() + 0.0016
-    if map.body ~= b then
-        map.survey = terrain.survey(b:GetPos())
-        map.body = b
-        move(terrain.frame(map.survey, mw / mh, surveyMask))
-    end
-    if not map.pending and map.row >= rows then
-        return
-    end
-    render.PushRenderTarget(rt)
-    if map.pending then
+-- Build a preview off screen, then sharpen that texture in place. The
+-- small overview fills newly exposed edges while the pointer is moving.
+local function paintRows(image, size, deadline)
+    render.PushRenderTarget(image.rt)
+    if image.row == 0 and not image.ready then
         render.Clear(12, 21, 32, 255, true, true)
-        map.row, map.step = 0, 4
-        map.pending = false
     end
     render.OverrideAlphaWriteEnable(true, false)
     cam.Start2D()
     local function batch()
-        -- Preview at 1/16 of the sample count, then refine in place.
-        -- Yield between rows on slower machines and stop when cached.
         for _ = 1, 8 do
-            scan(map.row, map.step)
-            map.row = map.row + map.step
-            if map.row >= rows then
-                if map.step == 1 then
-                    break
-                end
-                map.row, map.step = 0, 1
-            end
-            if SysTime() >= deadline then
+            scan(image, size)
+            image.row = image.row + size
+            if image.row >= image.h or SysTime() >= deadline then
                 break
             end
         end
@@ -311,8 +333,59 @@ hook.Add("RenderScene", "VOne.Survey", function()
     render.OverrideAlphaWriteEnable(false, false)
     render.PopRenderTarget()
     if not ok then
-        map.row = rows
+        map.failed = true
         print("[Vector One] Survey: " .. tostring(err))
+    end
+    return ok and image.row >= image.h
+end
+
+hook.Add("RenderScene", "VOne.Survey", function()
+    if C.feed then
+        return
+    end
+    local b = C.body
+    if not IsValid(b) or (not b:GetNWBool("v1_test") and EyePos():DistToSqr(b:GetPos()) > 1500 ^ 2) then
+        return
+    end
+    local mode = stage(b)
+    if mode ~= "READY" or review(b) then
+        if mode ~= "COUNT" then
+            map.body = nil
+        end
+        return
+    end
+    local now = SysTime()
+    local deadline = now + 0.0016
+    if map.body ~= b then
+        map.survey = terrain.survey(b:GetPos())
+        map.body, map.failed = b, false
+        move(terrain.frame(map.survey, mw / mh, surveyMask))
+        map.pending, map.refreshAt, map.building = true, 0, false
+        front.ready, back.ready = false, false
+        local lo, hi = map.survey.box.low, map.survey.box.high
+        overview.x, overview.y = (lo.x + hi.x) / 2, (lo.y + hi.y) / 2
+        overview.span = math.max(hi.x - lo.x, hi.y - lo.y)
+        overview.row, overview.ready = 0, false
+    end
+    if map.failed then
+        return
+    end
+    -- Finish the first preview even if a gesture starts while it is loading.
+    if map.pending and (not front.ready and not map.building or now >= map.refreshAt) then
+        back.x, back.y, back.span = map.x, map.y, map.span
+        back.row, back.ready = 0, false
+        map.pending, map.building = false, true
+    end
+    if map.building and (not map.pending or not front.ready) then
+        if paintRows(back, 16, deadline) then
+            front, back = back, front
+            front.row, front.ready = 0, true
+            map.building = false
+        end
+    elseif not overview.ready then
+        overview.ready = paintRows(overview, 1, deadline)
+    elseif not map.pending and front.row < front.h then
+        paintRows(front, 4, deadline)
     end
 end)
 
@@ -320,9 +393,10 @@ local function inRect(x, y, l, t, w, h)
     return x >= l and x < l + w and y >= t and y < t + h
 end
 local hotX, hotY = -1, -1
--- Project all four corners before Start3D2D. Undo perspective on the
--- horizontal axis, since the outer edge is closer to the pilot.
-local function project(b, screen, mx0, my0)
+-- Cache the 3D projection during rendering. Think can then use the current
+-- mouse position, including the final motion on the release frame.
+local projection = {}
+local function project(b, screen)
     local p = screen.center
     local x = screen.plane:Forward() * C.w * C.units * 0.5
     local y = screen.plane:Right() * C.h * C.units * 0.5
@@ -331,25 +405,31 @@ local function project(b, screen, mx0, my0)
     end
     local a, d = point(p - x - y), point(p + x - y)
     local l, r = point(p - x + y), point(p + x + y)
-    if not a.visible or not d.visible or d.x - a.x < 1 then
+    projection.body = nil
+    if not a.visible or not d.visible or not l.visible or not r.visible or d.x - a.x < 1 then
         return
     end
-    local t = (mx0 - a.x) / (d.x - a.x)
-    if t < 0 or t > 1 then
-        return
-    end
-    local top, bottom = Lerp(t, a.y, d.y), Lerp(t, l.y, r.y)
-    if bottom <= top or my0 < top or my0 > bottom then
-        return
-    end
-    local left = (p - x - C.eye):Dot(C.look:Forward())
-    local right = (p + x - C.eye):Dot(C.look:Forward())
-    return C.w * t * left / Lerp(t, right, left), C.h * (my0 - top) / (bottom - top)
+    projection.body = b
+    projection.a, projection.d, projection.l, projection.r = a, d, l, r
+    projection.left = (p - x - C.eye):Dot(C.look:Forward())
+    projection.right = (p + x - C.eye):Dot(C.look:Forward())
 end
-local function pointer(b)
-    local x, y = gui.MousePos()
-    local u, v = project(b, C.screen, x, y)
-    return u or -1, v or -1
+local function pointer(b, x, y, capture)
+    if projection.body ~= b then
+        return -1, -1
+    end
+    local a, d, l, r = projection.a, projection.d, projection.l, projection.r
+    local t = (x - a.x) / (d.x - a.x)
+    if not capture and (t < 0 or t > 1) then
+        return -1, -1
+    end
+    t = clamp(t, 0, 1)
+    local top, bottom = Lerp(t, a.y, d.y), Lerp(t, l.y, r.y)
+    if bottom <= top or (not capture and (y < top or y > bottom)) then
+        return -1, -1
+    end
+    local left, right = projection.left, projection.right
+    return C.w * t * left / Lerp(t, right, left), C.h * (y - top) / (bottom - top)
 end
 -- Controls and map use the same local pixel coordinates as the frame.
 local buttons = {
@@ -423,6 +503,80 @@ local function click(b, x, y, right)
 end
 
 local leftDown, rightDown = false, false
+local lastWheel, grab
+local function menuOpen()
+    return gui.IsGameUIVisible()
+        or gui.IsConsoleVisible()
+        or vgui.CursorVisible() and IsValid(g_SpawnMenu) and g_SpawnMenu:IsVisible()
+end
+local function planning(b)
+    return b == map.body and stage(b) == "READY" and not review(b)
+end
+
+-- Read the cumulative wheel axis once in Think. Bind presses only suppress
+-- weapon cycling and never apply a second zoom step.
+hook.Add("PlayerBindPress", "VOne.MapWheel", function(_, bind, pressed, code)
+    if
+        not pressed
+        or (code ~= MOUSE_WHEEL_UP and code ~= MOUSE_WHEEL_DOWN)
+        or (bind ~= "invprev" and bind ~= "invnext")
+    then
+        return
+    end
+    local b = C.seated()
+    if
+        b
+        and planning(b)
+        and system.HasFocus()
+        and not looking()
+        and not menuOpen()
+        and onMap(pointer(b, gui.MousePos()))
+    then
+        return true
+    end
+end)
+
+local function handlePointer(b, l, r, wheel, sx, sy)
+    local x, y = pointer(b, sx, sy)
+    local chart = planning(b)
+    if grab and (grab.body ~= b or not chart or r or projection.body ~= b) then
+        grab = nil
+    end
+    if grab then
+        -- A small dead zone in physical screen pixels allows for click jitter.
+        local dx, dy = sx - grab.sx, sy - grab.sy
+        if dx * dx + dy * dy >= 25 or not onMap(x, y) or wheel ~= 0 then
+            grab.dragged = true
+        end
+        if grab.dragged then
+            local tx, ty = pointer(b, sx, sy, true)
+            local range = map.span
+            if onMap(x, y) then
+                range = range / 1.22 ^ wheel
+            end
+            anchor(grab.u, grab.v, clamp(tx, 0, mw), clamp(ty, 0, mh), range)
+        elseif not l then
+            click(b, grab.x, grab.y, false)
+        end
+        if not l then
+            grab = nil
+        end
+        return
+    end
+    if chart and onMap(x, y) then
+        local u, v = world(x, y)
+        if wheel ~= 0 then
+            anchor(u, v, x, y, map.span / 1.22 ^ wheel)
+        elseif l and not r and not leftDown then
+            grab = { body = b, x = x, y = y, sx = sx, sy = sy, u = u, v = v }
+        elseif r and not l and not rightDown then
+            click(b, x, y, true)
+        end
+    elseif l and not leftDown and not r and not onMap(x, y) then
+        click(b, x, y, false)
+    end
+end
+
 hook.Add("Think", "VOne.Input", function()
     local b = C.seated()
     if not b then
@@ -432,13 +586,15 @@ hook.Add("Think", "VOne.Input", function()
         end
         hotX, hotY = -1, -1
         gazeX, gazeY = 0, 0
+        projection.body, grab, lastWheel = nil, nil, nil
         return
     end
-    if
-        gui.IsGameUIVisible()
-        or gui.IsConsoleVisible()
-        or vgui.CursorVisible() and IsValid(g_SpawnMenu) and g_SpawnMenu:IsVisible()
-    then
+    local value = input.GetAnalogValue(ANALOG_MOUSE_WHEEL)
+    local wheel = clamp(value - (lastWheel or value), -8, 8)
+    lastWheel = value
+    if menuOpen() or not system.HasFocus() then
+        grab, lastWheel = nil, nil
+        leftDown, rightDown = true, true
         return
     end
     if not C.cursor then
@@ -458,8 +614,10 @@ hook.Add("Think", "VOne.Input", function()
     end
     local f = 1 - math.exp(-RealFrameTime() * 13)
     gazeX, gazeY = Lerp(f, gazeX, tx), Lerp(f, gazeY, ty)
-    if not looking() and (l and not leftDown or r and not rightDown) then
-        click(b, hotX, hotY, r)
+    if looking() then
+        grab = nil
+    elseif grab or wheel ~= 0 or l and not leftDown or r and not rightDown then
+        handlePointer(b, l, r, wheel, gui.MousePos())
     end
     leftDown, rightDown = l, r
 end)
@@ -532,29 +690,137 @@ local function mapControls(b, goal, plotted)
     end
 end
 
-local function arrow(x, y, a, s, col)
+-- Clip filled geometry in chart coordinates. A screen-space rectangle would
+-- not follow the tilted 3D2D panel. Never move a world point onto the bezel.
+local function clipEdge(points, axis, edge, sign)
+    local prev = points[#points]
+    if not prev then
+        return points
+    end
+    local out = {}
+    local a = (prev[axis] - edge) * sign
+    for _, p in ipairs(points) do
+        local b = (p[axis] - edge) * sign
+        if a * b < 0 then
+            local t = a / (a - b)
+            local hit = { x = Lerp(t, prev.x, p.x), y = Lerp(t, prev.y, p.y) }
+            hit[axis] = edge
+            out[#out + 1] = hit
+        end
+        if b >= 0 then
+            out[#out + 1] = p
+        end
+        prev, a = p, b
+    end
+    return out
+end
+local function chartPolygon(points, col)
+    for _, p in ipairs(points) do
+        if not onMap(p.x, p.y) then
+            points = clipEdge(points, "x", 0, 1)
+            points = clipEdge(points, "x", mw, -1)
+            points = clipEdge(points, "y", 0, 1)
+            points = clipEdge(points, "y", mh, -1)
+            break
+        end
+    end
+    if #points >= 3 then
+        polygon(points, col)
+    end
+end
+local function chartBox(x, y, w, h, col)
+    local l, t = math.max(0, x), math.max(0, y)
+    local r, b = math.min(mw, x + w), math.min(mh, y + h)
+    if r > l and b > t then
+        box(l, t, r - l, b - t, col)
+    end
+end
+local function chartRing(x, y, r, col, n)
+    local edge = r + n
+    if math.min(x, y, mw - x, mh - y) >= edge then
+        circ(x, y, r, col, n)
+        return
+    end
+    -- Only a ring crossing the bezel needs individual clipped segments.
+    local u, v = x + r, y
+    for i = 1, 32 do
+        local a = i * math.pi / 16
+        local px, py = x + r * math.cos(a), y + r * math.sin(a)
+        stroke(u, v, px, py, n, col, chartPolygon)
+        u, v = px, py
+    end
+end
+
+local function arrow(x, y, a, s, col, paint)
+    paint = paint or polygon
     local cs, sn = math.cos(a), math.sin(a)
     local function pos(i, j)
         return { x = x + s * (i * cs - j * sn), y = y + s * (j * cs + i * sn) }
     end
-    polygon({ pos(0, -16), pos(12, 13), pos(0, 7) }, col)
-    polygon({ pos(0, -16), pos(0, 7), pos(-12, 13) }, col)
+    paint({ pos(0, -16), pos(12, 13), pos(0, 7) }, col)
+    paint({ pos(0, -16), pos(0, 7), pos(-12, 13) }, col)
 end
-local function vessel(x, y, a, off)
+local function vessel(x, y, a, paint)
     local rad = math.rad(a)
-    if not off then
-        dot(x, y, 25, Color(53, 170, 248, 43))
-        circ(x, y, 25, Color(133, 222, 255, 140))
+    dot(x, y, 25, Color(53, 170, 248, 43), paint)
+    local ring = paint and chartRing or circ
+    ring(x, y, 25, Color(133, 222, 255, 140), 1)
+    arrow(x, y, rad, 1.32, shadow, paint)
+    arrow(x, y, rad, 1, blue, paint)
+    arrow(x, y, rad, 0.61, white, paint)
+end
+-- Project the same quadratic offset as the flight reference. Subdivide
+-- only curved tracks and clip each stroke independently to the chart.
+local function trackLine(x, y, gx, gy, bend)
+    local dx, dy = gx - x, gy - y
+    local length = math.sqrt(dx * dx + dy * dy)
+    if length < 0.01 then
+        return
     end
-    arrow(x, y, rad, 1.32, shadow)
-    arrow(x, y, rad, 1, blue)
-    arrow(x, y, rad, 0.61, white)
+    local offset = bend * mh / map.span
+    local steps = clamp(math.ceil(math.sqrt(math.abs(offset) * 2)), 1, 64)
+    local px, py = x, y
+    for i = 1, steps do
+        local q = i / steps
+        local scale = 4 * offset * q * (1 - q) / length
+        local u, v = x + dx * q + dy * scale, y + dy * q - dx * scale
+        stroke(px, py, u, v, 5, shadow, chartPolygon)
+        stroke(px, py, u, v, 2.4, blue, chartPolygon)
+        px, py = u, v
+    end
+end
+local function drawRoute(b, goal, plotted, hdg)
+    local x, y = pixel(b:GetPos())
+    if plotted then
+        local gx, gy = pixel(goal)
+        local wx, wy = pixel(b:GetNWVector("v1_wanted", goal))
+        if math.abs(wx - gx) + math.abs(wy - gy) > 3 then
+            stroke(wx, wy, gx, gy, 1, orange, chartPolygon)
+            if onMap(wx, wy) then
+                reticle(wx, wy, 8, 1, orange, chartBox)
+            end
+        end
+        trackLine(x, y, gx, gy, b:GetNWFloat("v1_bend", 0))
+        if onMap(gx, gy) then
+            dot(gx, gy, 13, shadow, chartPolygon)
+            chartRing(gx, gy, 13, white, 2)
+            dot(gx, gy, 4.5, white, chartPolygon)
+            reticle(gx, gy, 19, 13, white, chartBox)
+        end
+    end
+    if onMap(x, y) then
+        vessel(x, y, hdg, chartPolygon)
+    end
 end
 local function drawMap(b, goal, plotted, hdg)
     box(mx, my, mw, mh, tile)
     surface.SetDrawColor(255, 255, 255, 255)
-    surface.SetMaterial(imageMat)
-    surface.DrawTexturedRectUV(mx, my, mw, mh, 0, 0, mw / 1024, mh / 512)
+    if map.body == b then
+        if map.pending or map.building then
+            drawLayer(overview)
+        end
+        drawLayer(front)
+    end
     -- A quiet reference grid, with brighter marks at the intersections.
     for i = -5, 5 do
         local x = midX + i * 84
@@ -567,24 +833,7 @@ local function drawMap(b, goal, plotted, hdg)
             reticle(x, y, 3, 0, Color(202, 222, 243, 57))
         end
     end
-    local x, y, off = pixel(b:GetPos())
-    local gx, gy = pixel(goal)
-    if plotted then
-        local sx, sy = pixel(b:GetNWVector("v1_start"))
-        local wx, wy, hidden = pixel(b:GetNWVector("v1_wanted"))
-        if not hidden and math.abs(wx - gx) + math.abs(wy - gy) > 3 then
-            reticle(wx, wy, 8, 1, orange)
-            line(wx, wy, gx, gy, orange)
-        end
-        stroke(sx, sy, gx, gy, 2, Color(146, 203, 234, 130))
-        stroke(x, y, gx, gy, 5, shadow)
-        stroke(x, y, gx, gy, 2.4, blue)
-        dot(gx, gy, 13, shadow)
-        circ(gx, gy, 13, white, 2)
-        dot(gx, gy, 4.5, white)
-        reticle(gx, gy, 19, 13, white)
-    end
-    vessel(x, y, hdg, off)
+    drawRoute(b, goal, plotted, hdg)
     local north = mx + 37
     text("N", 21, north, 28, white, 1)
     arrow(north, 55, 0, 0.8, white)
@@ -601,7 +850,11 @@ local function drawMap(b, goal, plotted, hdg)
     box(l, mh - 27, w, 2, white)
     box(l, mh - 33, 2, 8, white)
     box(l + w - 2, mh - 33, 2, 8, white)
-    if onMap(hotX, hotY) then
+    if grab and grab.dragged then
+        if onMap(hotX, hotY) then
+            circ(clamp(hotX, 14, mw - 14), clamp(hotY, 14, mh - 14), 10, ice, 2)
+        end
+    elseif onMap(hotX, hotY) then
         local hx, hy = clamp(hotX, mx + 14, mx + mw - 14), clamp(hotY, 14, mh - 14)
         reticle(hx, hy, 14, 5, white)
         local tx, ty = world(hotX, hotY)
@@ -632,7 +885,7 @@ local function warningText(b)
     end
 end
 
--- Stable event positions, with a single interpolated flight cursor. Guidance
+-- Time-scaled events, with a single interpolated flight cursor. Guidance
 -- submodes (pitch, capture, course correction) never restart the timeline.
 local gates = { "LIFTOFF", "ASCENT", "COAST", "FLIP", "BRAKING", "APPROACH", "TOUCHDOWN" }
 local progress = include("vectorone/timeline.lua")
@@ -650,27 +903,50 @@ hook.Add("Think", "VOne.Timeline", function()
     end
 end)
 
-local function timeline(s)
+-- Stagger captions so even a short turn keeps its true width. Only the
+-- text can slide along a row when labels would collide or leave the panel.
+local function timeline(s, powered)
     local here = progress.gate(s)
-    local v = s.value or 0
     local color = s.mode == "fault" and red or blue
-    local x, y, dx = 68, 435, 144
+    local x, y, span = 68, 450, C.w - 136
+    local cursor = x + span * (s.value or 0) / 6
     footer()
-    box(x, y - 1, dx * 6, 2, dim)
-    box(x, y - 1, dx * v, 3, color)
-    for i, name in ipairs(gates) do
-        local xx = x + (i - 1) * dx
-        local skipped = (s.skip or 0) > 0 and i > s.skip and i <= 5
-        local past = i <= here and not skipped
-        dot(xx, y, 7, past and color or dim)
-        if not past then
-            dot(xx, y, 4.2, dark)
+    box(x, y - 1, span, 2, dim)
+    box(x, y - 1, cursor - x, 3, color)
+    local names, positions, centers, halves = {}, {}, {}, {}
+    for row = 1, 2 do
+        local edge = 12
+        for i = row, #gates, 2 do
+            if not (s.skip and s.skip > 0 and i > s.skip and i <= 5) then
+                local xx = x + span * (s.marks and s.marks[i] or (i - 1) / 6)
+                local name = powered and (i == 3 and "CRUISE" or i == 4 and "TURN") or gates[i]
+                local half = width(name, 21) / 2
+                names[i], positions[i], halves[i] = name, xx, half
+                centers[i] = math.max(xx, edge + half)
+                edge = centers[i] + half + 12
+            end
         end
-        text(name, 21, xx, y + 31, skipped and dim or i == here and white or past and ice or muted, 1)
+        edge = C.w - 12
+        for i = #gates + 1 - row, row, -2 do
+            if names[i] then
+                local xx, half = positions[i], halves[i]
+                local cx = math.min(centers[i], edge - half)
+                edge = cx - half - 12
+                local side = row == 1 and 1 or -1
+                local past = i <= here
+                local tint = past and color or dim
+                line(xx, y + side * 6, cx, y + side * 14, tint)
+                dot(xx, y, 6, tint)
+                if not past then
+                    dot(xx, y, 3.5, dark)
+                end
+                text(names[i], 21, cx, y + side * 26, i == here and white or past and ice or muted, 1)
+            end
+        end
     end
-    dot(x + dx * v, y, 15, Color(color.r, color.g, color.b, 54))
-    dot(x + dx * v, y, 7, white)
-    dot(x + dx * v, y, 4, color)
+    dot(cursor, y, 14, Color(color.r, color.g, color.b, 54))
+    dot(cursor, y, 7, white)
+    dot(cursor, y, 4, color)
 end
 local function metric(x, y, title, value, units, n)
     text(title, 25, x, y, muted)
@@ -765,7 +1041,10 @@ local phaseName = {
 local function header(b, phase, s)
     local healthy = phase ~= "FAULT" and b:GetNWInt("v1_jets") == 8
     local notice = warningText(b)
-    local title = phaseName[phase] or phase
+    local cruise = b:GetNWBool("v1_powered")
+    local title = cruise and (phase == "COAST" and "CRUISE" or phase == "FLIP" and "TURN")
+        or phaseName[phase]
+        or phase
     label(title, 36, 39, 0, healthy and blue or red)
     if notice and healthy then
         text(notice, 24, 504, 39, orange, 1)
@@ -894,7 +1173,7 @@ local function landing(b, goal)
     local yaw = Angle(0, b:GetAngles().y, 0)
     local lead = math.min(0.35 * scale, 57 / math.max(1, vel:Length2D()))
     stroke(px, py, px + vel:Dot(yaw:Right()) * lead, py - vel:Dot(yaw:Forward()) * lead, 3, blue)
-    vessel(px, py, 0, false)
+    vessel(px, py, 0)
     text("ALIGNMENT", 20, 28, 115, muted)
     text("TOP VIEW", 20, 28, 373, muted)
     box(585, 79, 1, 329, hair)
@@ -925,6 +1204,25 @@ end
 local function blocksView(e)
     return e ~= LocalPlayer() and not e:GetNWBool("v1_part") and not IsValid(e:GetNWEntity("v1_parent"))
 end
+-- Neither display has a collision hull for the world visibility trace.
+local function behindPanel(ray, screen)
+    if not screen or not screen.center then
+        return false
+    end
+    local normal = screen.plane:Up()
+    local denom = ray:Dot(normal)
+    if math.abs(denom) <= 0.001 then
+        return false
+    end
+    local t = (screen.center - C.eye):Dot(normal) / denom
+    if t <= 0 or t >= 1 then
+        return false
+    end
+    local hit = C.eye + ray * t - screen.center
+    local units = screen.units or C.units
+    return math.abs(hit:Dot(screen.plane:Forward())) <= (screen.w or C.w) * units / 2 + 0.38
+        and math.abs(hit:Dot(screen.plane:Right())) <= (screen.h or C.h) * units / 2 + 0.38
+end
 local function visibleTarget(b)
     local phase = stage(b)
     if phase == "READY" or phase == "COUNT" or phase == "FAULT" or not b:GetNWBool("v1_chosen") then
@@ -946,21 +1244,8 @@ local function visibleTarget(b)
     then
         return
     end
-    -- The articulating console is a rendered mesh without a collision hull.
-    local screen = C.screen
-    local normal = screen.plane:Up()
-    local denom = ray:Dot(normal)
-    if math.abs(denom) > 0.001 then
-        local t = (screen.center - C.eye):Dot(normal) / denom
-        if t > 0 and t < 1 then
-            local hit = C.eye + ray * t - screen.center
-            if
-                math.abs(hit:Dot(screen.plane:Forward())) <= C.w * C.units / 2 + 0.38
-                and math.abs(hit:Dot(screen.plane:Right())) <= C.h * C.units / 2 + 0.38
-            then
-                return
-            end
-        end
+    if behindPanel(ray, C.screen) or behindPanel(ray, C.monitor) then
+        return
     end
     -- Aim just above the ground so the landing surface does not hide itself.
     local tr = util.TraceLine({
@@ -1057,7 +1342,7 @@ local function drawScreen(b, hdg)
         else
             profile(b, goal)
         end
-        timeline(s)
+        timeline(s, b:GetNWBool("v1_powered"))
     end
 end
 
@@ -1071,7 +1356,7 @@ local function display(b, origin, a, scale, fn, ...)
     end
 end
 hook.Add("PostDrawTranslucentRenderables", "VOne.Panels", function(depth, sky)
-    if depth or sky or C.mapping then
+    if depth or sky or C.mapping or C.feed then
         return
     end
     local b = C.seated()
@@ -1080,11 +1365,19 @@ hook.Add("PostDrawTranslucentRenderables", "VOne.Panels", function(depth, sky)
     end
     local hdg = (90 - b:GetAngles().y) % 360
     if not looking() then
-        hotX, hotY = pointer(b)
+        project(b, C.screen)
+        hotX, hotY = pointer(b, gui.MousePos())
+        if grab and grab.dragged and not onMap(hotX, hotY) then
+            hotX, hotY = -1, -1
+        end
     else
         hotX, hotY = -1, -1
+        projection.body = nil
     end
     display(b, C.screen.origin, C.screen.plane, C.units, drawScreen, b, hdg)
+    if C.monitor and C.monitor.origin then
+        display(b, C.monitor.origin, C.monitor.plane, C.monitor.units, C.drawMonitor, font[28])
+    end
     do
         local f = C.look:Forward()
         local a = C.look:Right():AngleEx(-f)

@@ -16,7 +16,7 @@ function data.chart(c, sample)
     local points = {}
     local function point(t)
         local p = sample(r, t)
-        local x = clamp((p - c.start):Length2D() / r.d, 0, 1)
+        local x = clamp((p - c.start):Dot(r.dir) / r.d, 0, 1)
         local y = clamp((p.z - low) / (r.peak - low), 0, 1)
         points[#points + 1] = string.format("%02d%03d", math.floor(99 * x + 0.5), math.floor(999 * y + 0.5))
     end

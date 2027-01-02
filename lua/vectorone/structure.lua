@@ -81,13 +81,25 @@ C.w, C.h, C.units = 1008, 492, 0.0148
 local aim = Angle(C.look.p, 0, 0)
 aim:RotateAroundAxis(C.look:Up(), 10)
 local plane = aim:Right():AngleEx(-aim:Forward())
-local screenCenter = C.eye + C.look:Forward() * 22.8 + Y * 10.02 - C.look:Up() * 5.68
+local screenCenter = C.eye + C.look:Forward() * 22.8 + Y * 10.02 - C.look:Up() * 7.23
 local right, down, back = plane:Forward(), plane:Right(), -plane:Up()
 local halfW, halfH = C.w * C.units / 2, C.h * C.units / 2
 local function onPanel(x, y, z)
     return screenCenter + right * x + down * y + back * z
 end
 C.screen = { center = screenCenter, plane = plane, origin = onPanel(-halfW, -halfH, 0) }
+-- Keep the complete bezel outboard of the curved window rim from the
+-- pilot's eye. The face, backing and suspension use the same local axes.
+local monitorAim = Angle(C.look.p, 0, 0)
+monitorAim:RotateAroundAxis(C.look:Up(), -14)
+local monitorPlane = monitorAim:Right():AngleEx(-monitorAim:Forward())
+local monitorCenter = C.eye + C.look:Forward() * 23.9 - Y * 22.3 - C.look:Up() * 2.6
+local monitor = { w = 512, h = 780, units = 0.0145, plane = monitorPlane }
+C.monitor = monitor
+local halfMW, halfMH = monitor.w * monitor.units / 2, monitor.h * monitor.units / 2
+local function onMonitor(x, y, z)
+    return monitorCenter + monitorPlane:Forward() * x + monitorPlane:Right() * y - monitorPlane:Up() * z
+end
 -- Keep the physical frame, illuminated face, and ray projection in lockstep.
 -- The fixed shoulder is a separate mesh. Only the wrist follows the screen.
 local panelReach = -C.look:Forward() * 5.6 - Y * 4.75 + C.look:Up() * 2.15
@@ -102,6 +114,9 @@ local function pose(b, dt)
     b.v1park = math.Approach(b.v1park or (occupied and 0 or 1), occupied and 0 or 1, dt / 0.57)
     local park = b.v1park
     delta = delta + vec(5, 6.45, -17) * (park * park * (3 - 2 * park))
+    monitor.offset = vec(2.4, -2.6, -18.5) * (park * park * (3 - 2 * park))
+    monitor.center = monitorCenter + monitor.offset
+    monitor.origin = onMonitor(-halfMW, -halfMH, 0) + monitor.offset
     C.screen.offset = delta
     C.screen.center = screenCenter + delta
     C.screen.origin = onPanel(-halfW, -halfH, 0) + delta
@@ -973,6 +988,9 @@ hook.Add("PostDrawTranslucentRenderables", "VOne.Glass", function(depth, sky)
     if depth or sky or C.mapping or not IsValid(C.body) or EyePos():DistToSqr(C.body:GetPos()) > 7000 ^ 2 then
         return
     end
+    if C.feed then
+        return
+    end
     contacts(C.body)
     glazing(C.body)
 end)
@@ -1199,8 +1217,8 @@ local function leg(b, parts, i, extension)
     pivot(anchor, 1.85, 3.07)
 end
 -- Continuous perimeter, from the glass to the rear cover. The first
--- contour is the exact rectangle addressed by the navigation display.
-local function console(emit)
+-- contour is the exact rectangle addressed by each display.
+local function console(emit, point, wHalf, hHalf)
     local ink = Color(13, 17, 21)
     local bezel = Color(37, 42, 46)
     local trim = Color(126, 127, 124)
@@ -1230,21 +1248,19 @@ local function console(emit)
         local r = row[3]
         local x = (k == 0 or k == 3) and 1 or -1
         local y = k < 2 and 1 or -1
-        local w = halfW + row[1] - r
-        local h = halfH + row[1] - r
+        local w = wHalf + row[1] - r
+        local h = hHalf + row[1] - r
         local light = 0.93 - 0.25 * sin(a) - 0.07 * cos(a)
-        return onPanel(x * w + r * cos(a), y * h + r * sin(a), row[2]), shade(row[4], light)
+        return point(x * w + r * cos(a), y * h + r * sin(a), row[2]), shade(row[4], light)
     end)
     -- A dark glass backing remains visible when the pilot is outside.
     for _, layer in ipairs({ { 0.036, ink }, { 0.74, bezel } }) do
         grid(emit, { -1, 1 }, 1, function(s, u)
-            return onPanel((2 * u - 1) * halfW, s * halfH, layer[1]), layer[2]
+            return point((2 * u - 1) * wHalf, s * hHalf, layer[1]), layer[2]
         end)
     end
 end
-local function shoulder(emit)
-    -- Bolt the hinge plate to the pillar between the glazing and hatch.
-    local az = math.rad(53.5)
+local function shoulder(emit, az)
     grid(
         emit,
         {
@@ -1263,29 +1279,32 @@ local function shoulder(emit)
 end
 
 -- The two links terminate in a yoke behind the outer edge of the display.
--- Keep the hatch path, footwell and the opposite side of the cabin clear.
-local function suspension(b, parts)
-    local mount = skin(math.rad(53.5), 51, -3.15)
-    local elbow = vec(22.7, 23.5, 53.05) + C.screen.offset * 0.32
-    local wrist = onPanel(-halfW + 1, 0, 1.31) + C.screen.offset
+-- The starboard screen stays at a fixed viewing distance during flight.
+local function suspension(b, parts, display, side, wrist)
+    local az = math.rad(side * 53.5)
+    local mount = skin(az, 51, -3.15)
+    local hinge = side == 1 and vec(22.7, 24.7, 50.2) or vec(22.2, -25.5, 53.35)
+    local elbow = hinge + display.offset * 0.32
+    wrist = wrist + display.offset
+    local axisDown, axisBack = display.plane:Right(), -display.plane:Up()
     local function bearing(p, axis, r, h)
         local a = axis:Angle()
         a.p = a.p + 90
         component(b, parts.pin, p, a, vec(r, r, h))
     end
-    local slope = (Z - radial(math.rad(53.5)) * slopeRatio):GetNormalized()
+    local slope = (Z - radial(az) * slopeRatio):GetNormalized()
     for _, sign in ipairs({ -1, 1 }) do
         local socket = mount + slope * (sign * 3.4)
         local joint = elbow + Z * (sign * 1.65)
-        local stud = wrist + down * (sign * -1.94)
+        local stud = wrist + axisDown * (sign * -1.94)
         rod(b, parts.rail, socket, joint, 0.65, 0.79)
         rod(b, parts.rail, joint, stud, 0.52, 0.65)
-        rod(b, parts.socket, stud, stud - back * 0.82, 0.86)
-        bearing(socket, radial(math.rad(53.5)), 0.96, 1.45)
+        rod(b, parts.socket, stud, stud - axisBack * 0.82, 0.86)
+        bearing(socket, radial(az), 0.96, 1.45)
     end
     rod(b, parts.link, mount - slope * 3.55, mount + slope * 3.55, 0.94)
     bearing(elbow, Z, 1.04, 2.51)
-    bearing(wrist, down, 0.79, 2.66)
+    bearing(wrist, axisDown, 0.79, 2.66)
 end
 
 local function interior(b, parts)
@@ -1294,7 +1313,9 @@ local function interior(b, parts)
     end
     component(b, parts.shoulder, vector_origin, angle_zero)
     component(b, parts.console, C.screen.offset, angle_zero)
-    suspension(b, parts)
+    component(b, parts.monitor, monitor.offset, angle_zero)
+    suspension(b, parts, C.screen, 1, onPanel(-halfW + 1, 0, 1.31))
+    suspension(b, parts, monitor, -1, onMonitor(halfMW - 1, 0, 1.31))
     render.SetColorMaterial()
     block(vec(-8, 0, 14.25), vec(8.8, 8, 6.5), graphite)
     for _, sign in ipairs({ -1, 1 }) do
@@ -1312,6 +1333,11 @@ local function interior(b, parts)
 end
 
 local shell, doorPanel, seatMesh, cabinTrim, parts
+local function drawBells(b)
+    for i = 1, 4 do
+        component(b, parts.bell, bells[i], Angle(0, i * 90 - 45, 0), vec(0.73, 0.73, 0.85))
+    end
+end
 local function paint(b)
     local deployed = b:GetNWBool("v1_down")
     local now = CurTime()
@@ -1325,8 +1351,16 @@ local function paint(b)
     local extension = b.v1gear ^ 2 * (3 - 2 * b.v1gear)
     if not shell then
         parts = mechanism()
-        parts.console = bake(console)
-        parts.shoulder = bake(shoulder)
+        parts.console = bake(function(emit)
+            console(emit, onPanel, halfW, halfH)
+        end)
+        parts.monitor = bake(function(emit)
+            console(emit, onMonitor, halfMW, halfMH)
+        end)
+        parts.shoulder = bake(function(emit)
+            shoulder(emit, math.rad(53.5))
+            shoulder(emit, math.rad(-53.5))
+        end)
         seatMesh = bake(chair)
         cabinTrim = bake(furniture)
         doorPanel = bake(door)
@@ -1334,6 +1368,18 @@ local function paint(b)
             cabin(emit)
             details(emit)
         end)
+    end
+    -- Each fixed lens sees only a subset of the exterior. In particular
+    -- the starboard lens at the aft belt sees the aft starboard leg.
+    if C.feed then
+        render.SetMaterial(paintMat)
+        if C.feed == "ENGINES" then
+            drawBells(b)
+        elseif C.feed == "STARBOARD" then
+            component(b, shell, vector_origin, angle_zero)
+            leg(b, parts, 3, extension)
+        end
+        return
     end
     hatch(b, dt)
     pose(b, dt)
@@ -1357,8 +1403,8 @@ local function paint(b)
         return
     end
     render.SetMaterial(paintMat)
+    drawBells(b)
     for i = 1, 4 do
-        component(b, parts.bell, bells[i], Angle(0, i * 90 - 45, 0), vec(0.73, 0.73, 0.85))
         leg(b, parts, i, extension)
     end
 end
@@ -1509,11 +1555,15 @@ hook.Add("PostDrawTranslucentRenderables", "VOne.Exhaust", function(depth, sky)
     if depth or sky or C.mapping or not IsValid(b) or EyePos():DistToSqr(b:GetPos()) > 5800 ^ 2 then
         return
     end
-    exhaust(b)
+    if C.feed ~= "NOSE" then
+        exhaust(b)
+    end
 end)
 hook.Add("PostDrawOpaqueRenderables", "VOne.Frame", function(depth, sky)
     if depth or sky or C.mapping or not IsValid(C.body) or EyePos():DistToSqr(C.body:GetPos()) > 7000 ^ 2 then
         return
     end
-    paint(C.body)
+    if C.feed ~= "NOSE" then
+        paint(C.body)
+    end
 end)
