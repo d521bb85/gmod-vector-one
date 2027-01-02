@@ -8,6 +8,8 @@ The left side of the central console answers a different question in each phase.
 
 [structure.lua](../lua/vectorone/structure.lua) builds the shell, window, seat, rails and instrument housings in body coordinates. It caches the meshes and transforms moving assemblies at draw time. The Nova seat sets the player pose with a 7.5° recline. The modeled cushion and backrest fit that pose. Player models with different proportions can intersect the trim.
 
+The skin, floor, ceiling and end caps share the same vertices at each circular seam. The window and hatch builders offset the straight sides of each opening before rounding the corners. The glass, inner seal and visibility test use the same curved perimeter.
+
 The pilot camera sits at `(−6.3, 0, 60)` SU, looking 8° down. A 9 SU near clip keeps the camera clear of the head. The field of view starts at 84° in Source's 4:3 convention and expands on narrow viewports. The pilot can look around independently of the flight computer.
 
 A single 1338 × 492 surface sits on the cockpit centerline at 0.0238 SU per pixel. The navigation area occupies the left 1008 pixels. A six-pixel divider separates it from three 324 × 162 camera images with three-pixel gaps. Both regions share one frame and one 3D2D transform. Only the navigation area accepts input.
@@ -16,14 +18,16 @@ The base bolts to the floor beyond the footrest. Two 16.8 SU links join the base
 
 | State | Depth along sight line | Center below sight line | Window height covered at center |
 | --- | ---: | ---: | ---: |
-| Planning, countdown and report | 24 SU | 8.67 SU | 33.6% |
+| Planning, countdown and report | 24 SU | 8.67 SU | 33.7% |
 | Liftoff through settling | 30.4 SU | 12.84 SU | 22.0% |
 
 The console eases between positions over 0.72 s. With the seat empty, the arm parks the display below the sight line over 0.78 s. The illuminated face, frame and input projection move together.
 
 ![Central console in planning position with the terrain chart on the left and live cameras on the right](images/navigation.png)
 
-The hatch moves outward by 4.1 SU to clear the seal, then slides around the shell through 54° on two rails. Four telescoping links connect the rigid panel to the rails. Full travel takes 0.74 s. Reversing the motion retraces the same path. Each leg follows the deployment fraction, with linked struts and a rotating foot. On deployment the rail extends through the collar toward its individual trim setting. Once the contact plate is fitted, the rendered hinge and sole follow its actual position and rotation. The last trim blends out during folding.
+The hatch moves outward by 4.1 SU to clear the seal, then slides around the shell through 54° on two rails. Four telescoping links connect the rigid panel to the rails. Full travel takes 0.74 s. Reversing the motion retraces the same path.
+
+Each leg has a telescoping beam, an actuator and a folding brace on separate parts of the hinge pin. The brace root follows the radius of the belly at its current height. On deployment the rail extends through the collar toward its individual trim setting. Once the contact plate is fitted, the rendered hinge and sole follow its actual position and rotation. The last trim blends out during folding.
 
 ## From the mouse to world coordinates
 

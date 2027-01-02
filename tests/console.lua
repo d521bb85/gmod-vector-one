@@ -1,9 +1,64 @@
 -- Exercise the production mount and the curved window with a level capsule.
+-- Inspect the builders that the renderer actually captured, without
+-- exposing the geometry internals to other add-ons.
+local function captured(fn, key)
+    local i = 1
+    while true do
+        local name, value = debug.getupvalue(fn, i)
+        assert(name, "missing renderer dependency " .. key)
+        if name == key then
+            return value
+        end
+        i = i + 1
+    end
+end
+local function checkFrames(paint, close)
+    local cabin = captured(paint, "cabin")
+    local outline = captured(captured(cabin, "frame"), "outline")
+    local function width(rows, z)
+        for i = 2, #rows do
+            local a, b = rows[i - 1], rows[i]
+            if z >= a[1] and z <= b[1] then
+                return a[2] + (b[2] - a[2]) * (z - a[1]) / (b[1] - a[1])
+            end
+        end
+        error("frame extends beyond the opening")
+    end
+    local function sweep(key, depth)
+        local controls = captured(cabin, key)
+        local previous
+        for step = 0, 100 do
+            local rows = outline(controls, -depth * step / 100)
+            for i, p in ipairs(rows) do
+                assert(i == 1 or p[1] > rows[i - 1][1], key .. " corner doubled back")
+                if previous then
+                    assert(p[2] > 0 and p[2] < width(previous, p[1]), key .. " trim crossed an adjacent layer")
+                end
+            end
+            previous = rows
+        end
+        return previous
+    end
+    local inner = sweep("glassEdge", 3.23)
+    local glass = captured(cabin, "glass")
+    assert(#glass == #inner)
+    for i, p in ipairs(inner) do
+        close(glass[i][1], p[1])
+        close(glass[i][2], p[2])
+    end
+    sweep("doorEdge", 1.52)
+    print("Window and hatch profiles remain nested through 101 offsets each.")
+end
 return function(env, loadIn, vec, V, close)
     local function noop() end
+    local hooks = {}
     local mock = setmetatable({
         VectorOneView = {},
-        hook = { Add = noop },
+        hook = {
+            Add = function(_, id, fn)
+                hooks[id] = fn
+            end,
+        },
         Material = noop,
         CreateMaterial = noop,
         LerpVector = function(t, a, b)
@@ -38,6 +93,7 @@ return function(env, loadIn, vec, V, close)
     end
     loadIn(mock, "vectorone/structure.lua")
     V.AngleEx = original
+    checkFrames(captured(hooks["VOne.Frame"], "paint"), close)
     local C = mock.VectorOneView
     local screen, f, down = C.screen, C.look:Forward(), -C.look:Up()
     local function rim(sign)

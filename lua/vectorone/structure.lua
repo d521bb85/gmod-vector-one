@@ -238,14 +238,19 @@ local belly = {
     { 58.5, 7.18, 1.03 },
     { 58.6, 7.6, 1 },
 }
+local floorSeam, roofSeam
 local function ends(emit)
-    local function finish(row, u)
-        local a = 2 * pi * u
+    local function finish(row, a)
         local f = row[3]
         local c = type(f) == "number" and enamel(a, row[2], f) or shade(f, 0.85 + 0.29 * cos(a + 0.87))
         return radial(a) * row[1] + Z * row[2], c
     end
-    grid(emit, belly, 120, finish)
+    local function cap(rows, seam)
+        grid(emit, rows, #seam - 1, function(row, u)
+            return finish(row, seam[1 + math.Round(u * (#seam - 1))])
+        end)
+    end
+    cap(belly, floorSeam)
     -- Tangent ogive with an inset circumferential seal and a blunt tip.
     local base = shellRadius(brow)
     local crown = {
@@ -268,38 +273,27 @@ local function ends(emit)
         { 1.08, 108.46, 1.10 },
         { 0, 108.5, 1.1 },
     }
-    grid(emit, crown, 112, finish)
-    for _, z in ipairs({ 8, brow - 0.15 }) do
-        grid(emit, { 0, shellRadius(z) - 0.25 }, 100, function(r, u)
-            return radial(2 * pi * u) * r + Z * z, lining
-        end)
-    end
+    cap(crown, roofSeam)
 end
 
--- Each row gives the height and half-angle of a cutout. The last two
--- components are its 2D bevel normal at the rounded corners.
+-- Sharp control vertices in (height, half-angle). Offset the straight
+-- runs first, then round their intersections. Offsetting a short fillet
+-- directly would invert its inner edge once the trim exceeds its radius.
 local glassEdge = {
-    { 22.6, 32, 0, -1 },
-    { 22.95, 32.8, 0.64, -0.77 },
-    { 29.4, 40.5, 0.71, -0.71 },
-    { 30.2, 40.8, 1, 0 },
-    { 52, 42, 1, 0 },
-    { 71, 43.2, 1, 0 },
-    { 71.6, 42.7, 0.74, 0.67 },
-    { 76.12, 35.6, 0.64, 0.77 },
-    { 76.4, 34.8, 0, 1 },
+    { 22.6, 32.42 },
+    { 29.96, 40.8 },
+    { 52, 42 },
+    { 71.32, 43.2 },
+    { 76.4, 35.14 },
 }
 local doorEdge = {
-    { 12.65, 14.4, 0, -1 },
-    { 12.95, 15, 0.71, -0.71 },
-    { 16.7, 19.5, 0.71, -0.71 },
-    { 17.1, 19.8, 1, 0 },
-    { 45, 22.3, 1, 0 },
-    { 68.45, 25.4, 1, 0 },
-    { 68.94, 25, 0.74, 0.68 },
-    { 72.3, 19, 0.7, 0.71 },
-    { 72.55, 18.3, 0, 1 },
+    { 12.65, 14.68 },
+    { 16.95, 19.8 },
+    { 45, 22.3 },
+    { 68.76, 25.4 },
+    { 72.55, 18.64 },
 }
+local paneSteps = 38
 local travel = 54
 -- The hatch lifts off its seal before the bogies move. The inner release
 -- handle projects 2.91 units inward. Allow room for the aft jet fairing.
@@ -319,51 +313,89 @@ local function hatchMotion(open)
 end
 -- Both roller pairs travel on continuous rails beyond the door aperture.
 local function rails(emit)
-    for _, z in ipairs({ 10.55, 75.0 }) do
+    for _, rail in ipairs(rollerRows) do
+        local z = rail.z
         grid(
             emit,
             {
-                { -1.07, 0.01, shadow },
+                { -1.07, -0.07, shadow },
                 { -0.85, 0.69, steel },
                 { -0.46, 0.73, nickel },
                 { -0.33, 0.28, gasket },
                 { 0.33, 0.28, gasket },
                 { 0.46, 0.73, steel },
                 { 0.83, 0.69, nickel },
-                { 1.07, 0.01, shadow },
+                { 1.07, -0.07, shadow },
             },
             36,
             function(row, u)
                 local a = math.rad(65 + u * (travel + 50))
-                return skin(a, z + row[1], row[2]), row[3]
+                local d = (u == 0 or u == 1) and -0.07 or row[2]
+                return skin(a, z + row[1], d), row[3]
             end
         )
     end
 end
 local function outline(rows, offset)
-    local line = {}
-    for i, r in ipairs(rows) do
-        local z = r[1] + r[4] * offset
-        line[i] = { z, math.rad(r[2]) + offset * r[3] / shellRadius(z) }
+    local vertices, line = {}, {}
+    local function tangent(a, b, r)
+        local x, y = (b[2] - a[2]) * r, b[1] - a[1]
+        local scale = 1 / math.sqrt(x * x + y * y)
+        return x * scale, y * scale
+    end
+    local points = {}
+    for i, p in ipairs(rows) do
+        points[i] = { p[1], math.rad(p[2]) }
+    end
+    local function directions(poly, i)
+        local p = poly[i]
+        local r = shellRadius(p[1])
+        local ux, uy, vx, vy = 1, 0, -1, 0
+        if i > 1 then
+            ux, uy = tangent(poly[i - 1], p, r)
+        end
+        if i < #poly then
+            vx, vy = tangent(p, poly[i + 1], r)
+        end
+        return ux, uy, vx, vy
+    end
+    for i, p in ipairs(points) do
+        local ux, uy, vx, vy = directions(points, i)
+        local m = offset / (1 + ux * vx + uy * vy)
+        local z = p[1] - m * (ux + vx)
+        vertices[i] = { z, p[2] + m * (uy + vy) / shellRadius(z) }
+    end
+    for i, p in ipairs(vertices) do
+        local ux, uy, vx, vy = directions(vertices, i)
+        if i == 3 then
+            line[#line + 1] = p
+        else
+            local trim = 0.65
+            for j = 0, 4 do
+                local t = j / 4
+                local a, b = -trim * (1 - t) ^ 2, trim * t * t
+                line[#line + 1] = { p[1] + a * uy + b * vy, p[2] + (a * ux + b * vx) / shellRadius(p[1]) }
+            end
+        end
     end
     return line
 end
 -- Project the curved inner rim once from the pilot's eye. Angular
 -- coordinates are fixed in the cabin, even while the craft pitches.
-local glass = outline(glassEdge, -3.16)
+local glass = outline(glassEdge, -3.23)
 local rim = {}
 local function rimPoint(row, fraction)
     local p = skin(row[2] * fraction, row[1], -0.85) - C.eye
     rim[#rim + 1] = { side = p.y / p.x, height = p.z / p.x }
 end
-for i = 0, 36 do
-    rimPoint(glass[1], i / 18 - 1)
+for i = 0, paneSteps do
+    rimPoint(glass[1], 2 * i / paneSteps - 1)
 end
 for i = 2, #glass - 1 do
     rimPoint(glass[i], 1)
 end
-for i = 0, 36 do
-    rimPoint(glass[#glass], 1 - i / 18)
+for i = 0, paneSteps do
+    rimPoint(glass[#glass], 1 - 2 * i / paneSteps)
 end
 for i = #glass - 1, 2, -1 do
     rimPoint(glass[i], -1)
@@ -386,6 +418,37 @@ function C.throughGlass(ray)
     end
     return inside
 end
+
+-- Use precisely the same angular samples on the skin, caps and liner.
+local sectors = {
+    { 0, math.rad(60), outline(glassEdge, 0), paneSteps },
+    { pi / 2, math.rad(30), outline(doorEdge, 0), 18 },
+    { pi, math.rad(60), nil, 44 },
+    { pi * 1.5, math.rad(30), nil, 24 },
+}
+local function seam(top)
+    local angles = {}
+    local function span(a, b, n)
+        for i = 0, n - 1 do
+            angles[#angles + 1] = Lerp(i / n, a, b)
+        end
+    end
+    for _, section in ipairs(sectors) do
+        local center, extent, rows, n = unpack(section, 1, 4)
+        if rows then
+            local w = rows[top and #rows or 1][2]
+            local side = math.ceil(n / 3)
+            span(center - extent, center - w, side)
+            span(center - w, center + w, n)
+            span(center + w, center + extent, side)
+        else
+            span(center - extent, center + extent, n)
+        end
+    end
+    angles[#angles + 1] = angles[1]
+    return angles
+end
+floorSeam, roofSeam = seam(false), seam(true)
 
 local function surfaceBand(emit, rows, segments, angles, offset, color)
     grid(emit, rows, segments, function(row, u)
@@ -437,7 +500,7 @@ local function frame(emit, center, edge, profile, n)
             local a = center + r[2] * (top and (2 * u - 1) or s)
             return skin(a, r[1], row[2]), shade(row[3], 0.91 + 0.09 * cos(a + 1))
         end
-        grid(emit, lines, #edge - 1, function(row, u)
+        grid(emit, lines, #lines[1][1] - 1, function(row, u)
             return border(row, u, false)
         end)
         grid(emit, lines, n, function(row, u)
@@ -449,11 +512,9 @@ local windows = {}
 local function cabin(emit)
     ends(emit)
     rails(emit)
-    local windscreen = outline(glassEdge, 0)
-    surround(emit, 0, math.rad(60), windscreen, 38)
-    surround(emit, pi / 2, math.rad(30), outline(doorEdge, 0), 18)
-    surround(emit, pi, math.rad(60), nil, 44)
-    surround(emit, -pi / 2, math.rad(30), nil, 24)
+    for _, section in ipairs(sectors) do
+        surround(emit, unpack(section, 1, 4))
+    end
     frame(emit, 0, glassEdge, {
         { 0, 0, ivory },
         { -0.39, 0.75, nickel },
@@ -462,27 +523,23 @@ local function cabin(emit)
         { -1.73, 0.78, graphite },
         { -2.85, 0.12, graphite },
         { -3.13, -0.34, gasket },
+        { -3.23, -0.85, gasket },
         { -3.23, -1.64, gasket },
-        { 0, -1.45, lining },
-    }, 38)
-    frame(emit, 0, glassEdge, {
-        { 0, -1.43, graphite },
-        { -0.32, -1.84, nickel },
-        { -1.10, -1.99, graphite },
-        { -1.66, -2.62, gasket },
         { -2.55, -2.82, steel },
-        { -3.23, -1.64, gasket },
-    }, 38)
+        { -1.66, -2.62, gasket },
+        { -1.10, -1.99, graphite },
+        { -0.32, -1.84, nickel },
+        { 0, -1.45, lining },
+    }, paneSteps)
     frame(emit, pi / 2, doorEdge, {
         { 0, 0, nickel },
         { -0.24, 0.41, steel },
         { -0.48, 0.41, gasket },
-        { -0.72, -1.62, gasket },
-        {
-            0,
-            -1.45,
-            lining,
-        },
+        { -0.72, -1.69, gasket },
+        { -1.35, -1.75, gasket },
+        { -1.35, -1.91, graphite },
+        { -0.36, -1.91, graphite },
+        { 0, -1.45, lining },
     }, 18)
     windows = {}
     grid(
@@ -490,7 +547,7 @@ local function cabin(emit)
             windows[#windows + 1] = { a, b, c, d }
         end,
         glass,
-        36,
+        paneSteps,
         function(row, u)
             local a = row[2] * (2 * u - 1)
             return skin(a, row[1], -0.85), a
@@ -507,9 +564,9 @@ local function inset(emit, a, z, w, h, corner, profile)
         local y = k < 2 and 1 or -1
         local r = corner - layer[1]
         local t = math.max(0, r)
-        local v = (h - corner + math.min(0, r)) * y + t * sin(angle)
+        local v = math.max(0, h - corner + math.min(0, r)) * y + t * sin(angle)
         local scale = 1 - 0.18 * v / shellRadius(z)
-        local dx = ((w - corner + math.min(0, r)) * x + t * cos(angle)) * scale
+        local dx = (math.max(0, w - corner + math.min(0, r)) * x + t * cos(angle)) * scale
         return skin(a + dx / shellRadius(z + v), z + v, layer[2]), layer[3]
     end
     -- Include both end points of each corner and subdivide the broad arcs.
@@ -562,36 +619,46 @@ local function fastener(emit, p, normal, r)
         end
     )
 end
+local function curve(x, n)
+    if math.abs(x) < 1e-10 then
+        return 0
+    end
+    return (x < 0 and -1 or 1) * math.abs(x) ^ n
+end
 local function door(emit)
-    inset(emit, pi / 2 - 0.267, 48.15, 1.14, 0.42, 0.12, { { 0, 0.29, amber }, { 0.43, 0.34, amber } })
+    inset(emit, pi / 2 - 0.267, 48.15, 1.14, 0.42, 0.12, { { 0, 0.025, amber }, { 0.43, 0.34, amber } })
     -- The four lugs are part of the rigid hatch. Their inner ends ride
     -- on short sliding pins attached to the top and bottom rails.
     for _, row in ipairs(rollerRows) do
         for _, sign in ipairs({ -1, 1 }) do
             local a = math.rad(90 + sign * row.angle)
             local z = row.z
-            grid(
-                emit,
-                {
-                    { -1.18, 0.12, graphite },
-                    { -1.18, 0.57, steel },
-                    { -0.88, 0.67, graphite },
-                    { 0.88, 0.67, graphite },
-                    { 1.18, 0.57, steel },
-                    { 1.18, 0.12, graphite },
-                },
-                1,
-                function(layer, u)
-                    local h = Lerp(u, z, row.edge)
-                    return skin(a + layer[1] / shellRadius(h), h, layer[2]), layer[3]
-                end
-            )
+            -- A capped bridge seats on the door, clears the seal and
+            -- meets a shoe above the channel lips. Only the pin slides.
+            local dir = row.edge > z and 1 or -1
+            local bridge = {
+                { z, 0.94, 1.14, 0 },
+                { z, 0.94, 1.14, 1 },
+                { z + dir * 1.1, 0.87, 1.15, 1 },
+                { row.edge - dir * 0.68, 0.51, 0.88, 1 },
+                { row.edge - dir * 0.30, 0.025, 0.82, 1 },
+                { row.edge, 0.025, 0.69, 0.86 },
+                { row.edge, 0.025, 0.69, 0 },
+            }
+            grid(emit, bridge, 8, function(layer, u)
+                local angle = u * 2 * pi
+                local z0, base, top, w = unpack(layer)
+                local dx = 1.09 * w * curve(cos(angle), 0.38)
+                local depth = 0.5 * (base + top + (top - base) * w * curve(sin(angle), 0.38))
+                return skin(a + dx / shellRadius(z0), z0, depth), shade(graphite, 1 + 0.22 * cos(angle))
+            end)
             inset(emit, a, z, 2.1, 1.29, 0.53, {
-                { 0, 0.75, graphite },
+                { 2.1, 0.86, gasket },
+                { 0, 0.86, graphite },
                 { 0.28, 1.34, steel },
                 { 1.32, 1.38, graphite },
             })
-            fastener(emit, skin(a, z, 1.41), radial(a), 0.83)
+            fastener(emit, skin(a, z, 1.30), (radial(a) + Z * slopeRatio):GetNormalized(), 0.83)
         end
     end
     -- The interior latch moves with the curved panel.
@@ -603,7 +670,7 @@ local function door(emit)
         2.45,
         7.0,
         0.62,
-        { { 0, -1.7, graphite }, { 0.3, -1.89, steel }, { 0.7, -2.06, gasket }, { 2.46, -2.04, gasket } }
+        { { 0, -1.53, graphite }, { 0.3, -1.89, steel }, { 0.7, -2.06, gasket }, { 2.46, -2.04, gasket } }
     )
     inset(
         emit,
@@ -612,9 +679,9 @@ local function door(emit)
         1.14,
         5.02,
         0.81,
-        { { 0, -2.18, steel }, { 0.54, -2.86, nickel }, { 1.18, -2.91, steel } }
+        { { 0, -1.96, steel }, { 0.54, -2.86, nickel }, { 1.18, -2.91, steel } }
     )
-    inset(emit, latch, 45.42, 1.28, 0.45, 0.11, { { 0, -2.16, amber }, { 0.45, -2.2, amber } })
+    inset(emit, latch, 45.42, 1.28, 0.45, 0.11, { { 0, -1.96, amber }, { 0.45, -2.2, amber } })
     local rows = outline(doorEdge, -1.52)
     surfaceBand(emit, rows, 18, function(row, u)
         return pi / 2 + row[2] * (2 * u - 1)
@@ -630,12 +697,12 @@ local function door(emit)
         { -1.52, 0.06, ivory },
     }, 18)
     inset(emit, pi / 2 - 0.267, 41.3, 1.68, 5.55, 0.38, {
-        { 0, 0.16, ivory },
+        { 0, 0.00, ivory },
         { 0.23, 0.3, steel },
         { 0.38, 0.25, gasket },
         { 0.78, 0.32, throat },
         { 0.98, 0.72, nickel },
-        { 1.65, 0.71, steel },
+        { 1.68, 0.71, steel },
     })
 end
 
@@ -657,13 +724,16 @@ local bells = {}
 for i = 1, 4 do
     bells[i] = radial(math.rad(i * 90 - 45)) * 19.7 - Z * 33.25
 end
-local function curve(x, n)
-    return (x < 0 and -1 or 1) * math.abs(x) ^ n
-end
+
 local function details(emit)
     for _, z in ipairs({ 10.55, 75 }) do
         for _, deg in ipairs({ 65, 169 }) do
-            fastener(emit, skin(math.rad(deg), z, 0.82), radial(math.rad(deg)), 0.96)
+            fastener(
+                emit,
+                skin(math.rad(deg), z, 0.12),
+                (radial(math.rad(deg)) + Z * slopeRatio):GetNormalized(),
+                0.96
+            )
         end
     end
     -- Recessed service ports, one pair below each side of the belt.
@@ -705,7 +775,7 @@ local function details(emit)
     for _, v in ipairs(vents) do
         if v.index <= 6 then
             inset(emit, v.socket, 15.5, 6.25, 3.27, 0.65, {
-                { 0, 0.1, ivory },
+                { 0, -0.06, ivory },
                 { 0.37, 0.26, shadow },
                 { 0.58, 0.24, gasket },
                 { 1.19, 0.24, graphite },
@@ -720,7 +790,7 @@ local function details(emit)
         grid(
             emit,
             {
-                { 2.24, 0, gasket },
+                { 2.24, -0.18, gasket },
                 { 2.18, 0.45, steel },
                 { 2.05, 1.13, nickel },
                 { 1.9, 1.31, ivory },
@@ -803,7 +873,32 @@ end
 
 -- Recessed liner panels, tie-down sockets and narrow indirect lighting.
 -- Static cabin trim is baked once, independently of the moving display.
+-- The entire footprint sits on the flat inner disk. Keep the tread in
+-- the Nova boot plane and make only the side walls vary in height.
+local function footrest(emit)
+    local pitch = Angle(-10.4, 0, 0)
+    local forward, up = pitch:Forward(), pitch:Up()
+    local top = vec(18, 0, 11.44) + up * 2.96
+    local function slab(center, dx, dy, height, color)
+        local corners = {}
+        for i, sign in ipairs({ { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } }) do
+            local p = center + forward * (sign[1] * dx) + Y * (sign[2] * dy)
+            local q = height and p - up * height or vec(p.x, p.y, 8.23)
+            corners[i] = { { p, color }, { q, shade(color, 0.72) } }
+        end
+        emit(corners[1][1], corners[2][1], corners[3][1], corners[4][1])
+        for i, a in ipairs(corners) do
+            local b = corners[i % 4 + 1]
+            emit(a[1], b[1], b[2], a[2])
+        end
+    end
+    slab(top, 9.2, 11, nil, graphite)
+    for i = -3, 3 do
+        slab(top + forward * (i * 2.35) + up * 0.20, 0.31, 10.6, 0.20, gasket)
+    end
+end
 local function furniture(emit)
+    footrest(emit)
     local thread = Color(83, 90, 98)
     local lamp = Color(243, 227, 201)
     local function strip(a, b, z, d, w, col, n)
@@ -817,9 +912,16 @@ local function furniture(emit)
         )
     end
     for _, side in ipairs({ -1, 1 }) do
-        strip(side * 47, side * 63, 73.75, -1.84, 0.53, lamp, 10)
-        strip(side * 116, side * 177, 73.75, -1.84, 0.53, lamp)
-        strip(side * 1, side * 65, 13.8, -1.9, 0.35, thread)
+        strip(side * 50, side * 63, 73.75, -1.84, 0.53, lamp, 10)
+        if side > 0 then
+            strip(123, 158, 73.75, -1.84, 0.53, lamp, 20)
+            strip(162, 177, 73.75, -1.84, 0.53, lamp, 10)
+        else
+            strip(-116, -140, 73.75, -1.84, 0.53, lamp, 14)
+            strip(-144, -177, 73.75, -1.84, 0.53, lamp, 18)
+        end
+        strip(side * 1, side * 46, 13.8, -1.9, 0.35, thread)
+        strip(side * 51, side * 65, 13.8, -1.9, 0.35, thread, 10)
         strip(side * 6, side * 37, 16.9, -2.1, 0.38, lamp)
         -- Two dark defogger vents beneath the windshield.
         for i = 0, 13 do
@@ -846,8 +948,10 @@ local function furniture(emit)
     end
     -- Circular cabin floor, service panels, crown seal and diffused ceiling light.
     local function disk(z, rows)
-        grid(emit, rows, 72, function(row, u)
-            return radial(2 * pi * u) * row[1] + Z * (z + row[2]), row[3]
+        local angles = z == 8 and floorSeam or roofSeam
+        grid(emit, rows, #angles - 1, function(row, u)
+            local a = angles[1 + math.Round(u * (#angles - 1))]
+            return radial(a) * row[1] + Z * (z + row[2]), row[3]
         end)
     end
     disk(8, {
@@ -860,6 +964,8 @@ local function furniture(emit)
         { 50, 0.25, gasket },
         { 51, 0.66, graphite },
         { 56, 1.15, lining },
+        { 56.36, 1.17, gasket },
+        { shellRadius(7.6) - 1.45, -0.4, gasket },
     })
     disk(brow, {
         { 0, -0.8, lining },
@@ -871,6 +977,7 @@ local function furniture(emit)
         { 10, -0.72, gasket },
         { 23, -0.52, graphite },
         { 24, -1.28, gasket },
+        { shellRadius(brow) - 1.45, 0, gasket },
     })
     for j = 0, 7 do
         local a = j * pi / 4
@@ -1081,6 +1188,35 @@ local function mechanism()
             { 0.36, 1, graphite },
             { 0, 1, graphite },
         }, 8),
+        -- Short shoulders stop the forks before the finished pin ends.
+        spindle = turned({
+            { 0, -1, nickel },
+            { 0.35, -1, nickel },
+            { 0.44, -0.98, steel },
+            { 0.51, -0.98, gasket },
+            { 0.78, -0.98, metal },
+            { 0.89, -0.95, steel },
+            { 0.89, -0.91, graphite },
+            { 0.62, -0.90, gasket },
+            { 0.62, 0.90, gasket },
+            { 0.89, 0.91, graphite },
+            { 0.89, 0.95, steel },
+            { 0.78, 0.98, metal },
+            { 0.51, 0.98, gasket },
+            { 0.44, 0.98, steel },
+            { 0.35, 1, nickel },
+            { 0, 1, nickel },
+        }, 24),
+        bearing = turned({
+            { 0.56, -1, gasket },
+            { 0.82, -1, steel },
+            { 0.96, -0.92, graphite },
+            { 1, -0.75, metal },
+            { 1, 0.75, metal },
+            { 0.96, 0.92, graphite },
+            { 0.82, 1, steel },
+            { 0.56, 1, gasket },
+        }, 24),
         pin = turned({
             { 0, -1, nickel },
             { 0.5, -1, nickel },
@@ -1150,6 +1286,20 @@ local function rod(b, part, p, q, width, depth)
     a.p = a.p + 90
     component(b, part, p, a, vec(depth or width, width, d:Length()))
 end
+local knuckle = 4.55
+-- The brace root follows the actual turned profile. A straight blend
+-- between the two seats can leave the root hanging clear of the belly.
+local function braceSeat(anchor, rise)
+    local z = math.Clamp(anchor.z + rise, belly[2][2], belly[#belly][2])
+    local i = 3
+    while belly[i][2] < z do
+        i = i + 1
+    end
+    local a, b = belly[i - 1], belly[i]
+    local radius = Lerp((z - a[2]) / (b[2] - a[2]), a[1], b[1])
+    local scale = (radius - 1.53) / anchor:Length2D()
+    return vec(anchor.x * scale, anchor.y * scale, z)
+end
 local function leg(b, parts, i, extension)
     local az = i * 90 - 45
     local r = radial(math.rad(az))
@@ -1164,12 +1314,13 @@ local function leg(b, parts, i, extension)
     if b:GetNWBool("v1_down") then
         trim[i] = b:GetNWFloat("v1_leg" .. i, 0)
     end
-    local drop = 44.2 - (trim[i] or 0) * extension
+    local drop = 48.25 - 0.85 - knuckle - (trim[i] or 0) * extension
     -- Swing outward first, then telescope along the slope of the cabin.
     -- Cant each stowed shoe away from the perimeter of the windscreen.
-    local yaw = az + (i % 2 == 1 and 1 or -1) * 5 * folded
+    local sign = i % 2 == 1 and 1 or -1
+    local yaw = az + sign * 5 * folded
     local endDir = radial(math.rad(yaw))
-    local stowed = endDir * (shellRadius(76) + 4.42) + Z * 76
+    local stowed = endDir * (shellRadius(76) + 5.26) + Z * 76
     local rise = stowed - hub
     local theta = Lerp(extension, math.atan2(rise:Dot(r), rise.z), pi - math.atan2(reach, drop))
     local length = Lerp(extension, math.sqrt(rise:Dot(r) ^ 2 + rise.z ^ 2), math.sqrt(reach ^ 2 + drop ^ 2))
@@ -1179,14 +1330,13 @@ local function leg(b, parts, i, extension)
     local pad = b:GetNWEntity("v1_pad" .. i)
     if extension > 0.999 and IsValid(pad) then
         local padAngle = b:WorldToLocalAngles(pad:GetAngles())
-        local anchor = b:WorldToLocal(pad:GetPos()) + padAngle:Up() * 3.2
+        local anchor = b:WorldToLocal(pad:GetPos()) + padAngle:Up() * knuckle
         if anchor:DistToSqr(foot) < 38 ^ 2 then
             foot, contact = anchor, padAngle
         end
     end
     local axis = (foot - hub):GetNormalized()
     local side = (t - axis * t:Dot(axis)):GetNormalized()
-    local normal = side:Cross(axis)
     local function pivot(p, size, half, lock)
         local a = side:Angle()
         a.p = a.p + 90
@@ -1197,31 +1347,42 @@ local function leg(b, parts, i, extension)
     -- The outer tube stays on the shoulder. The inner rail travels
     -- through the collar to the articulated foot.
     local collar = hub + axis * math.min(34, (foot - hub):Length() - 7)
-    rod(b, parts.rail, hub, collar, 2.52, 3.06)
+    rod(b, parts.rail, hub + axis * 1.35, collar, 2.48, 2.88)
     rod(b, parts.shaft, collar, foot, 1.92)
     rod(b, parts.cylinder, collar - axis * 1.25, collar + axis * 1.25, 3.14)
     pivot(hub, 3.53, 5.63)
     pivot(hub, 2.65, 6.08, true)
     pivot(foot, 2.33, 3.15)
     pivot(foot, 1.64, 3.62, true)
-    component(b, parts.foot, foot - contact:Up() * 3.2, contact)
-    local joint = LerpVector(0.56, hub, foot)
-    local root = hub + axis * 4.2 - normal * 3.48
-    local piston = joint - normal * 3.48
-    local head = LerpVector(0.6, root, piston)
-    -- The chrome piston slides on the outer face of the graphite leg.
-    rod(b, parts.link, hub + axis * 4.2, root, 1.54)
-    rod(b, parts.cylinder, root, head, 1.76)
-    rod(b, parts.shaft, LerpVector(0.565, root, piston), piston, 0.95)
-    rod(b, parts.link, piston, joint, 1.44)
-    local anchor = LerpVector(extension, hub + axis * 3.5 + normal * 1.1, r * 44.5 - Z * 15.7)
-    local elbow = joint + normal * 2.9
-    local sleeve = LerpVector(0.50, anchor, elbow)
-    rod(b, parts.link, anchor, sleeve, 1.34)
-    rod(b, parts.shaft, sleeve, elbow, 0.74)
-    rod(b, parts.link, elbow, joint, 1.42)
-    pivot(joint, 1.89, 3.22)
-    pivot(anchor, 1.85, 3.07)
+    component(b, parts.foot, foot - contact:Up() * knuckle, contact)
+    -- Separate the ram, telescoping beam and folding brace into three
+    -- lanes in the hinge frame. The cross-pin stays above the collar
+    -- even when the terrain calls for a very long stroke.
+    local lane = side * (sign * 4.64)
+    local joint = hub + axis * 28.6
+    local shoulder = hub + axis * 6.6
+    local root = shoulder + lane
+    local piston = joint + lane
+    local head = LerpVector(0.61, root, piston)
+    pivot(shoulder + lane * 0.50, 1.44, 3.54)
+    rod(b, parts.cylinder, root, head, 1.55)
+    rod(b, parts.shaft, LerpVector(0.565, root, piston), piston, 0.87)
+    pivot(joint, 1.87, 5.94)
+    -- Keep the lower attachment out at the shoulder until the brace
+    -- clears the belt. Then it follows the belly to its deployed seat.
+    local slide = ease(math.Clamp((extension - 0.60) / 0.40, 0, 1))
+    local start = hub - r * 0.46 - Z * 4.85
+    local corner = r * 61.8 - Z * 13.9
+    local bottom = r * 46.1 - Z * 16.8
+    local center = LerpVector(slide, LerpVector(slide, start, corner), LerpVector(slide, corner, bottom))
+    local anchor = center - lane
+    local elbow = joint - lane
+    local sleeve = LerpVector(0.5, anchor, elbow)
+    local socket = braceSeat(anchor, 1.9 + 1.2 * slide)
+    rod(b, parts.link, socket, anchor, 1.53)
+    rod(b, parts.link, anchor, sleeve, 1.17)
+    rod(b, parts.shaft, LerpVector(0.48, anchor, elbow), elbow, 0.74)
+    pivot(anchor, 1.75, 1.57)
 end
 -- Continuous perimeter, from the glass to the rear cover. The first
 -- contour is the complete active area, including the camera column.
@@ -1230,6 +1391,8 @@ local function console(emit, point, wHalf, hHalf)
     local bezel = Color(37, 42, 46)
     local trim = Color(126, 127, 124)
     local rows = {
+        { false, 0.036, 0, ink },
+        { 0, 0.036, 0, ink },
         { 0, 0.005, 0, ink },
         { 0.064, -0.047, 0.06, bezel },
         { 0.105, -0.047, 0.10, ink },
@@ -1247,8 +1410,13 @@ local function console(emit, point, wHalf, hHalf)
         { -0.3, 0.67, 0.25, bezel },
         { -0.38, 0.715, 0.18, graphite },
         { -0.54, 0.75, 0.15, bezel },
+        { false, 0.75, 0, bezel },
     }
     grid(emit, rows, 36, function(row, u)
+        -- Cap each face at its own perimeter, including the rear bevel.
+        if not row[1] then
+            return point(0, 0, row[2]), row[4]
+        end
         local j = math.Round(u * 36) % 36
         local k = math.floor(j / 9)
         local a = (k + (j % 9) / 8) * pi / 2
@@ -1257,15 +1425,10 @@ local function console(emit, point, wHalf, hHalf)
         local y = k < 2 and 1 or -1
         local w = wHalf + row[1] - r
         local h = hHalf + row[1] - r
-        local light = 0.93 - 0.25 * sin(a) - 0.07 * cos(a)
+        local cap = row[2] == 0.036 or row[2] == 0.75
+        local light = cap and 1 or 0.93 - 0.25 * sin(a) - 0.07 * cos(a)
         return point(x * w + r * cos(a), y * h + r * sin(a), row[2]), shade(row[4], light)
     end)
-    -- A dark glass backing remains visible when the pilot is outside.
-    for _, layer in ipairs({ { 0.036, ink }, { 0.74, bezel } }) do
-        grid(emit, { -1, 1 }, 1, function(s, u)
-            return point((2 * u - 1) * wHalf, s * hHalf, layer[1]), layer[2]
-        end)
-    end
 end
 -- The base clears the forward edge of the footrest. Its skirt seats on
 -- the floor at z=8.2 and the two forks straddle the central bearing.
@@ -1297,19 +1460,32 @@ end
 local function suspension(b, parts)
     local elbow, endPoint = screen.elbow, screen.wrist
     local axis = Angle(90, 90, 0)
-    local function bearing(p, radius, width)
-        component(b, parts.pin, p, axis, vec(radius, radius, width))
+    local function bearing(p, radius, half)
+        component(b, parts.bearing, p, axis, vec(radius, radius, half))
     end
+    local function pin(p, radius)
+        component(b, parts.spindle, p, axis, vec(radius, radius, 3.8))
+    end
+    local lower = (elbow - floorPivot):GetNormalized()
+    local upper = (endPoint - elbow):GetNormalized()
     component(b, parts.pedestal, vector_origin, angle_zero)
-    bearing(floorPivot, 1.68, 3.68)
-    bearing(elbow, 1.42, 3.58)
-    bearing(endPoint, 1.18, 3.64)
+    bearing(floorPivot, 1.66, 1.53)
+    pin(floorPivot, 1.6)
+    pin(elbow, 1.41)
+    pin(endPoint, 1.23)
     for _, sign in ipairs({ -1, 1 }) do
-        local outer, inner = Y * (sign * 2.48), Y * (sign * 1.02)
-        rod(b, parts.rail, floorPivot + outer, elbow + outer, 0.67, 1.22)
-        rod(b, parts.rail, elbow + inner, endPoint + inner, 0.72, 1.1)
+        local outer, inner = Y * (sign * 2.56), Y * (sign * 0.94)
         local ear = endPoint + outer
-        rod(b, parts.socket, ear - back * 1.47, ear, 1.08)
+        -- Four non-overlapping lanes. Each rail ends inside a rounded
+        -- boss, leaving the shaft free to turn between paired bushings.
+        rod(b, parts.rail, floorPivot + outer + lower * 0.88, elbow + outer - lower * 0.82, 0.58, 1.03)
+        rod(b, parts.rail, elbow + inner + upper * 0.82, endPoint + inner - upper * 0.68, 0.55, 0.90)
+        rod(b, parts.socket, ear - back * 1.41, ear - back * 0.47, 0.735, 1.02)
+        bearing(floorPivot + outer, 1.64, 0.73)
+        bearing(elbow + outer, 1.48, 0.73)
+        bearing(elbow + inner, 1.48, 0.72)
+        bearing(endPoint + inner, 1.25, 0.72)
+        bearing(ear, 1.25, 0.76)
     end
 end
 
@@ -1324,14 +1500,6 @@ local function interior(b, parts)
     for _, sign in ipairs({ -1, 1 }) do
         block(vec(-8, 8.35 * sign, 11.43), vec(9.8, 0.72, 1.68), steel)
         block(vec(-8, 8.35 * sign, 12.86), vec(10.21, 0.85, 0.39), gasket)
-    end
-    -- Match the boot sole in the Nova sitting pose. Support both heels,
-    -- with the forward end of the tread raised under the toes.
-    local slope = Angle(-10.4, 0, 0)
-    local step = vec(18, 0, 11.44)
-    block(step, vec(9.2, 11, 2.96), graphite, slope)
-    for i = -3, 3 do
-        block(step + slope:Forward() * (i * 2.35) + slope:Up() * 3.04, vec(0.31, 10.6, 0.12), gasket, slope)
     end
 end
 
@@ -1384,13 +1552,11 @@ local function paint(b)
     component(b, shell, vector_origin, angle_zero)
     local yaw, lift = hatchMotion(b.v1open)
     component(b, doorPanel, lift, Angle(0, yaw, 0))
-    if b.v1open > 0 then
-        for _, row in ipairs(rollerRows) do
-            for _, sign in ipairs({ -1, 1 }) do
-                local a = math.rad(90 + yaw + sign * row.angle)
-                local base = skin(a, row.z, 0.33)
-                rod(b, parts.shaft, base, skin(a, row.z, 1.05) + lift, 0.77)
-            end
+    for _, row in ipairs(rollerRows) do
+        for _, sign in ipairs({ -1, 1 }) do
+            local a = math.rad(90 + yaw + sign * row.angle)
+            local base = skin(a, row.z, 0.33)
+            rod(b, parts.shaft, base, skin(a, row.z, 1.05) + lift, 0.74)
         end
     end
     component(b, cabinTrim, vector_origin, angle_zero)
