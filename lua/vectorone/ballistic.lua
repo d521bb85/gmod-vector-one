@@ -213,4 +213,4 @@ local function sample(r, t)
         r.ax1 + cx * a3 + r.bx * a4,
         r.az1 + cz * a3 - taper * a4
 end
-return { fit = fit, sample = sample, resistance = resistance, horizontal = horizontal }
+return { fit = fit, sample = sample, resistance = resistance, horizontal = horizontal, vertical = vertical }

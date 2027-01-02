@@ -112,7 +112,7 @@ return function(env, trajectory, addon, c, vec, close)
     for _, distance in ipairs({ 4800, 10000, 14000, 18000, 22000, 26000, 30000, 34000, 38000, 42000 }) do
         local dest = vec(distance, 0, 0)
         local r = assert(trajectory.powered(start, dest, 2400, 0, 140, 0, 0))
-        local standard = assert(trajectory.powered(start, dest, 2400, 0, 140, 0, 0, nil, true))
+        local standard = assert(trajectory.powered(start, dest, 2400, 0, 140, 0, 0, nil, "standard"))
         assert(r.speed > previous and r.speed <= trajectory.topSpeed)
         if distance <= 10000 then
             close(r.total, standard.total)
@@ -173,6 +173,44 @@ return function(env, trajectory, addon, c, vec, close)
     validate(approach)
     validate(far)
     validate(best)
+    -- Narrow obstruction near lift, then a long roof edge above a deep
+    -- landing site. The profile must make progress on at least one axis.
+    local roof = vec(0, 0, 584)
+    local street = vec(1673, 0, -11144)
+    local function clearRoof(r)
+        for i = 0, 240 do
+            local p = trajectory.sample(r, r.total * i / 240)
+            if p.x >= 160 and p.x <= 250 and p.y > -30 and p.z < 2673 then
+                return false
+            end
+            if p.x < 1280 and p.z < 433 then
+                return false
+            end
+        end
+        return true
+    end
+    local drop = assert(rank(trajectory, { 1128, 2836, 2882, 899 }, roof, street, 1471, 0, 140, clearRoof))
+    validate(drop)
+    assert(drop.early and drop.bend < 0 and drop.delay < 0.3 and drop.total < 15)
+    close(drop.brake, drop.total - drop.down.fall)
+    local data = env.include("vectorone/flightdata.lua")
+    local flight = { arc = drop, start = roof, release = 10 }
+    local points = data.path({}, data.chart(flight, trajectory.sample))
+    close(data.cursor(flight, 10 + drop.top), data.apex)
+    close(data.cursor(flight, 10 + drop.brake), data.brake)
+    local lastCursor = -1
+    for i = 0, 240 do
+        local t = drop.total * i / 240
+        local p, v = trajectory.sample(drop, t)
+        assert(v:Length() > 100, "unnecessary hover on roof exit")
+        local cursor = data.cursor(flight, 10 + t)
+        assert(cursor > lastCursor and cursor <= data.last)
+        local k = math.min(data.last - 1, math.floor(cursor))
+        local x = points[k].x + (cursor - k) * (points[k + 1].x - points[k].x)
+        assert(math.abs(x - p.x / drop.d) * 865 < 6, "profile departs from reference")
+        lastCursor = cursor
+    end
+    print("Roof exit, continuous descent and time-based profile passed.")
     for _, distance in ipairs({ 480, 4200, 12800, 32000 }) do
         for _, altitude in ipairs({ -3200, 0, 2150 }) do
             for _, lag in ipairs({ 0, 0.55, 1 }) do

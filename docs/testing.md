@@ -28,9 +28,23 @@ Run `python tools/dev.py check` after [setup](../CONTRIBUTING.md). The [test dri
 | [Console](../tests/console.lua) | Physical arm lengths, elbow clearance, centering, travel and window coverage in planning, countdown, flight, landing and parking. Checks 101 offsets per opening for inverted or crossing edges and compares the glass perimeter with the inner seal. |
 | [Cameras](../tests/cameras.lua) | Body-relative camera poses, view order, capture budget at 20, 60, 144 and 240 FPS, nested renders, an empty seat, reboarding and capture failure. |
 
-The trajectory sweep spans five gravities, twelve distances, six changes in elevation and eight headings. Of 2,880 inputs, 2,112 yield sampled ballistic trajectories and 768 fall outside that single-arc envelope. The planner suite also checks 60 reference cases. A rejected direct arc can still have a valid route at another altitude or with a powered segment.
+The trajectory sweep spans five gravities, twelve distances, six changes in elevation and eight headings. Of 2,880 inputs, 2,112 yield sampled ballistic trajectories and 768 fall outside that single-arc envelope. The planner suite also checks 61 reference cases. A rejected direct arc can still have a valid route at another altitude or with a powered segment.
 
 [Guidance tests](../tests/guidance.lua) reconstruct the force and torque of 4,859 nozzle mixes. The yaw allocator uses less absolute command than an equal split in 296 cases and never more in this grid. On 165 open routes the impulse estimates agree within 2% with 240 samples in world coordinates. Tests check the endpoint state, the continuity of the 97 passive arcs and the loss of mechanical energy throughout free flight. The set includes 56 stretched crossings.
+
+## Rooftop departures on gm_bigcity
+
+A replay from (1649.26, −9440.54, 446.55) to (2611, −10809, −11143.97) tested the planner against the loaded map. The original flight took 27.66 s and climbed 60.7 m above launch. The selected alternative cleared the roof with a 120 SU lateral bow and 17.3 m of rise. Its estimated time to contact was 16.72 s, including lift and a nominal 1.72 s approach. The destination was occupied during replay, so this estimate covers a hull sweep with the original capsule excluded.
+
+Three physical flights from the same roof used nearby clear sites. Each destination is in Source units. The second flight received an extra (120, 12, 24) SU/s during cruise.
+
+| Destination | Time to contact | Apex rise | Final offset |
+| --- | ---: | ---: | ---: |
+| (3411, −10809, −11144) | 17.94 s | 30.1 m | 0.5 cm |
+| (3011, −9809, −11136) | 20.40 s | 61.9 m | 0.4 cm |
+| (1611, −10809, −11144) | 15.40 s | 8.4 m | 0.5 cm |
+
+All three flights reached `READY`. The profile cursor never moved backwards in 540 samples from lift through braking. A separate rendering test moves the measured position across the landing axis at a fixed cursor and compares the drawn vertices. The [descent capture](images/roof-descent.png) uses recorded telemetry from the first flight and the in-game display renderer.
 
 ## Flight guidance on gm_boreas
 

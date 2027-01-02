@@ -37,7 +37,7 @@ return function(env, callbacks, loadIn, vec, V)
         v1_start = start,
         v1_peak = 930,
         v1_timeline = "4:idle:0:0:0",
-        v1_chart = string.rep("13560", 33),
+        v1_chart = string.rep("130560", 33),
     }
     local function field(_, name, fallback)
         return coords[name] or fallback
@@ -624,6 +624,42 @@ return function(env, callbacks, loadIn, vec, V)
     end
 
     coords.v1_timeline = "4:flight:10000:2:0"
+    do
+        local chart, getPos, drawPoly = coords.v1_chart, body.GetPos, env.surface.DrawPoly
+        coords.v1_chart = string.rep("000800", 8)
+            .. string.rep("500999", 8)
+            .. string.rep("999900", 8)
+            .. string.rep("999100", 9)
+        coords.v1_phase, coords.v1_powered, coords.v1_early = "FLIP", true, true
+        coords.v1_profile = 23.5
+        local function geometry(location)
+            local path = {}
+            body.GetPos = function()
+                return location
+            end
+            env.surface.DrawPoly = function(points)
+                if #points == 4 and points[1].y >= 170 and points[1].y <= 350 then
+                    for _, p in ipairs(points) do
+                        path[#path + 1] = string.format("%.4f,%.4f", p.x, p.y)
+                    end
+                end
+            end
+            frame()
+            assert(labels.DESCENT and #path >= 24, "missing descent label or profile")
+            return table.concat(path, " ")
+        end
+        local line = geometry(goal + vec(0, 0, 500))
+        for _, dx in ipairs({ -0.5, 0.1, -0.1, 0, 1 }) do
+            assert(geometry(goal + vec(dx, 0, 480 + dx)) == line, "vertical leg redrawn through marker")
+        end
+        coords.v1_profile = 21
+        assert(geometry(goal) == line, "old network sample rewound the profile")
+        coords.v1_profile = 30
+        assert(geometry(goal) ~= line, "profile never advances")
+        coords.v1_early, coords.v1_powered, coords.v1_profile = nil, nil, nil
+        coords.v1_chart, body.GetPos, env.surface.DrawPoly = chart, getPos, drawPoly
+        print("Profile strokes stay fixed when the vehicle crosses the landing axis.")
+    end
     for _, phase in ipairs({
         "LIFT",
         "BOOST",

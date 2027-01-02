@@ -120,19 +120,28 @@ local function stretch(path, budget)
     path.rise, path.fall = span * ratio, span * (1 - ratio)
     path.time, path.speed = span, peak
 end
-local function powered(start, finish, peak, initial, entry, departure, approach, bend, standard, smooth)
+local function powered(start, finish, peak, initial, entry, departure, approach, bend, mode)
     local g = -physenv.GetGravity().z
     local along = flat(finish - start)
     local d = along:Length()
     if g < 300 or g > 900 or d < 1 or peak - start.z < 200 or peak - finish.z < 240 then
         return
     end
+    local early, smooth = mode == "early", mode == "smooth"
     local up = traverse(peak - start.z, entry, 0, 520, g * 0.51, 1520)
-    local down = traverse(peak - finish.z - 76, 0, 135, g * 0.51, 680, 1520)
+    local down
+    if early then
+        -- A deep drop permits a faster sink. Limit drag to half the
+        -- vehicle weight at peak speed and keep braking inside the
+        -- envelope used for a normal ballistic descent.
+        down = traverse(peak - finish.z - 76, 0, 135, g * 0.73, 825, min(2320, sqrt(0.5 * g * ballistic.vertical)))
+    else
+        down = traverse(peak - finish.z - 76, 0, 135, g * 0.51, 680, 1520)
+    end
     local accel, brakeAccel = min(g * 1.10, 710), min(g * 0.84, 590)
     -- Each speed ramp needs 0.75 * speed² / acceleration units. Leave
     -- at least 29% of the ground track between them before retiming.
-    local limit = min(standard and baseSpeed or topSpeed, cruiseLimit(d, g))
+    local limit = min(mode == "standard" and baseSpeed or topSpeed, cruiseLimit(d, g))
     local across =
         traverse(d, 0, 0, accel, brakeAccel, min(limit, 0.84 * sqrt(d / (0.75 * (1 / accel + 1 / brakeAccel)))))
     if not up or not down or not across then
@@ -151,6 +160,16 @@ local function powered(start, finish, peak, initial, entry, departure, approach,
         duration = duration * max(1, sqrt(side / 180), across.speed * sqrt(1 + slope ^ 2) / max(1700, limit))
     end
     local total = max(up.time + down.time, delay + duration + tail)
+    if early then
+        -- Cross the roof while still climbing, then keep descending.
+        -- Do not spread a short horizontal transfer over the entire
+        -- drop or insert a level wait at either end of the crossing.
+        if total > up.time + down.time then
+            return
+        end
+        local span = max(duration, up.time - delay + 0.42 * duration)
+        tail = max(tail, total - delay - span)
+    end
     local rate = across.time / (total - delay - tail)
     if smooth then
         stretch(up, min(total - down.time, total * 0.39))
@@ -160,10 +179,17 @@ local function powered(start, finish, peak, initial, entry, departure, approach,
     local brake = max(top + 0.15, total - tail - across.fall / rate)
     local burn = delay + across.rise / rate
     local turnAt = brake - min(0.65, (brake - burn) * 0.5)
+    if early then
+        -- Horizontal deceleration can precede the landing burn by
+        -- several seconds. Mark descent until the vertical brake ramp.
+        turnAt = max(top, turnAt)
+        brake = max(brake, total - down.fall)
+    end
     local heading = along:Angle().y
     local turn = math.AngleDifference(heading, initial)
     return {
         powered = true,
+        early = early,
         smooth = smooth,
         bend = bend,
         normal = bend and Vector(-along.y, along.x, 0) * (1 / d),

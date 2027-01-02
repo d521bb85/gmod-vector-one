@@ -1,6 +1,6 @@
 -- A shared wire format for the flight profile and immutable landing result.
 -- Signal distances use Source units. Report distances use the indicated SI units.
-local data = { apex = 16, brake = 26, last = 32 }
+local data = { apex = 12, brake = 25, last = 32 }
 local clamp = math.Clamp
 -- Sample the accepted trajectory only when it changes. The 33 normalized
 -- pairs fit in one network string. Retain the apex and brake events exactly.
@@ -18,7 +18,7 @@ function data.chart(c, sample)
         local p = sample(r, t)
         local x = clamp((p - c.start):Dot(r.dir) / r.d, 0, 1)
         local y = clamp((p.z - low) / (r.peak - low), 0, 1)
-        points[#points + 1] = string.format("%02d%03d", math.floor(99 * x + 0.5), math.floor(999 * y + 0.5))
+        points[#points + 1] = string.format("%03d%03d", math.floor(999 * x + 0.5), math.floor(999 * y + 0.5))
     end
     for i = 0, data.apex do
         point(r.top * i / data.apex)
@@ -33,17 +33,39 @@ function data.chart(c, sample)
     return r.chart
 end
 
+-- Reference sample index, including the vertical lift from -1 to 0.
+-- Horizontal position alone is ambiguous on a vertical segment.
+function data.cursor(c, now)
+    local r = c.arc
+    if not r or c.phase == "COUNT" or c.phase == "READY" then
+        return -1
+    end
+    if c.completed or c.final then
+        return data.last
+    end
+    if not c.release then
+        return clamp((c.airtime or 0) / r.liftTime, 0, 1) - 1
+    end
+    local t = clamp(now - c.release, 0, r.total)
+    if t < r.top then
+        return data.apex * t / r.top
+    elseif t < r.brake then
+        return data.apex + (data.brake - data.apex) * (t - r.top) / (r.brake - r.top)
+    end
+    return data.brake + (data.last - data.brake) * (t - r.brake) / (r.total - r.brake)
+end
+
 function data.path(cache, packet)
     if packet == cache.packet then
         return cache.points
     end
-    if #packet ~= (data.last + 1) * 5 or packet:find("%D") then
+    if #packet ~= (data.last + 1) * 6 or packet:find("%D") then
         return nil
     end
     local points = {}
     for i = 0, data.last do
-        local k = i * 5 + 1
-        points[i] = { x = tonumber(packet:sub(k, k + 1)) / 99, y = tonumber(packet:sub(k + 2, k + 4)) / 999 }
+        local k = i * 6 + 1
+        points[i] = { x = tonumber(packet:sub(k, k + 2)) / 999, y = tonumber(packet:sub(k + 3, k + 5)) / 999 }
     end
     cache.packet, cache.points = packet, points
     return points

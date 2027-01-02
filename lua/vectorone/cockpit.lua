@@ -907,7 +907,7 @@ end)
 
 -- Stagger captions so even a short turn keeps its true width. Only the
 -- text can slide along a row when labels would collide or leave the panel.
-local function timeline(s, powered)
+local function timeline(s, powered, early)
     local here = progress.gate(s)
     local color = s.mode == "fault" and red or blue
     local x, y, span = 68, 450, C.w - 136
@@ -921,7 +921,8 @@ local function timeline(s, powered)
         for i = row, #gates, 2 do
             if not (s.skip and s.skip > 0 and i > s.skip and i <= 5) then
                 local xx = x + span * (s.marks and s.marks[i] or (i - 1) / 6)
-                local name = powered and (i == 3 and "CRUISE" or i == 4 and "TURN") or gates[i]
+                local name = powered and (i == 3 and "CRUISE" or i == 4 and (early and "DESCENT" or "TURN"))
+                    or gates[i]
                 local half = width(name, 21) / 2
                 names[i], positions[i], halves[i] = name, xx, half
                 centers[i] = math.max(xx, edge + half)
@@ -1091,7 +1092,8 @@ local function header(b, phase, s)
     local healthy = phase ~= "FAULT" and b:GetNWInt("v1_jets") == 8
     local notice = warningText(b)
     local cruise = b:GetNWBool("v1_powered")
-    local title = cruise and (phase == "COAST" and "CRUISE" or phase == "FLIP" and "TURN")
+    local title = cruise
+            and (phase == "COAST" and "CRUISE" or phase == "FLIP" and (b:GetNWBool("v1_early") and "DESCENT" or "TURN"))
         or phaseName[phase]
         or phase
     label(title, 36, 39, 0, healthy and blue or red)
@@ -1111,91 +1113,100 @@ local function profile(b, goal)
     local peak = math.max(start.z + 1, start.z + b:GetNWFloat("v1_peak"))
     local floor = math.min(start.z, goal.z)
     local along = clamp((pos - start):Dot(delta) / math.max(1, delta:LengthSqr()), 0, 1)
+    local height = 144
     local function altitude(z)
-        return 346 - 171 * clamp((z - floor) / (peak - floor), 0, 1)
+        return 346 - height * clamp((z - floor) / (peak - floor), 0, 1)
     end
     local x, y = 68 + along * 865, altitude(pos.z - 50)
     local finish = altitude(goal.z)
     for i = 0, 3 do
-        box(68, 346 - i * 57, 865, 1, hair)
+        box(68, 346 - i * height / 3, 865, 1, hair)
     end
     for i = 0, 12 do
         box(68 + 865 * i / 12, 346, 1, 6, dim)
     end
     local data = b:GetNWString("v1_chart", "")
     local sx, sy = 68, altitude(start.z)
-    local function segment(px, py, past)
-        if past then
-            if px > sx + 0.1 then
+    local function segment(px, py, covered)
+        if covered > 0 then
+            local ex, ey = Lerp(covered, sx, px), Lerp(covered, sy, py)
+            if ex > sx + 0.1 then
                 polygon(
-                    { { x = sx, y = sy }, { x = px, y = py }, { x = px, y = 347 }, { x = sx, y = 347 } },
+                    { { x = sx, y = sy }, { x = ex, y = ey }, { x = ex, y = 347 }, { x = sx, y = 347 } },
                     Color(63, 182, 242, 22)
                 )
             end
-            stroke(sx, sy, px, py, 4, blue)
-        else
+            stroke(sx, sy, ex, ey, 4, blue)
+        end
+        if covered < 1 then
+            -- Anchor the dash pattern to the full segment. Advancing
+            -- the cursor only clips the leading dash, never reflows it.
             local n = math.max(1, math.ceil(math.sqrt((px - sx) ^ 2 + (py - sy) ^ 2) / 18))
-            for i = 0, n - 1 do
-                local a, c = i / n, (i + 0.54) / n
-                stroke(Lerp(a, sx, px), Lerp(a, sy, py), Lerp(c, sx, px), Lerp(c, sy, py), 2.6, muted)
+            for i = math.floor(n * covered), n - 1 do
+                local a, c = math.max(i / n, covered), (i + 0.54) / n
+                if a < c then
+                    stroke(Lerp(a, sx, px), Lerp(a, sy, py), Lerp(c, sx, px), Lerp(c, sy, py), 2.6, muted)
+                end
             end
         end
         sx, sy = px, py
     end
-    local joined = false
-    b.v1profile = b.v1profile or {}
-    local points = flightData.path(b.v1profile, data)
+    -- The measured vehicle marker can leave the reference. Never use
+    -- its lateral position to splice or reorder points in a vertical leg.
+    local trip = b:GetNWInt("v1_trip")
+    local cursor = b:GetNWFloat("v1_profile", -1)
+    local cache = b.v1profile
+    if not cache or cache.trip ~= trip or cache.packet ~= data then
+        cache = { trip = trip, cursor = cursor }
+        b.v1profile = cache
+    end
+    cache.cursor = Lerp(1 - math.exp(-RealFrameTime() * 20), cache.cursor, math.max(cursor, cache.cursor))
+    local points = flightData.path(cache, data)
     if points then
         for i = 0, flightData.last do
             local px = 68 + 865 * points[i].x
-            local py = 346 - 171 * points[i].y
-            if not joined and (px > x or (px == x and py < y and along < 0.1)) then
-                segment(x, y, true)
-                joined = true
-            end
-            if joined and px == x and py > y and along < 0.1 then
-                py = y
-            end
-            segment(px, py, not joined)
-            if i == flightData.apex or i == flightData.brake then
-                for j = py + 10, 340, 12 do
-                    box(px, j, 1, 6, dim)
-                end
-                dot(px, py, 5, white)
-                dot(px, py, 3, dark)
-                if i == flightData.apex then
-                    text(
-                        "APEX   " .. one((peak - start.z) * 0.0254) .. " m",
-                        22,
-                        clamp(px, 360, 642),
-                        130,
-                        muted,
-                        1
-                    )
-                else
-                    text("BRAKE", 20, px + 12, math.max(197, py - 36), muted, 1)
-                end
-            end
+            local py = 346 - height * points[i].y
+            segment(px, py, clamp(cache.cursor - i + 1, 0, 1))
         end
+        segment(933, finish, 0)
     end
-    if not joined then
-        segment(x, y, true)
-    end
-    segment(933, finish, false)
     dot(68, altitude(start.z), 6, blue)
     circ(933, finish, 11, white, 2)
     reticle(933, finish, 18, 8, white)
     text("LIFT", 19, 68, 380, muted, 1)
     text("LAND", 19, 933, 380, muted, 1)
     box(x, y, 1, math.max(0, 346 - y), blue)
+    if points then
+        local function event(i)
+            local p = points[i]
+            local px, py = 68 + 865 * p.x, 346 - height * p.y
+            for j = py + 10, 340, 12 do
+                box(px, j, 1, 6, dim)
+            end
+            dot(px, py, 5, white)
+            dot(px, py, 3, dark)
+            return px, py
+        end
+        event(flightData.apex)
+        local bx, by = event(flightData.brake)
+        -- Place the caption below the incoming path or above the
+        -- outgoing path. Keep it inside the plot on a vertical descent.
+        local left = bx > 190
+        local tx = left and bx - 68 or bx + 68
+        local ty = left and by + 23 or math.max(190, by - 23)
+        box(tx - 38, ty - 12, 76, 24, dark)
+        text("BRAKE", 20, tx, ty, muted, 1)
+    end
     dot(x, y, 32, Color(53, 176, 226, 28))
     local tilt = math.asin(clamp(b:GetUp():Dot(delta:GetNormalized()), -1, 1))
     arrow(x, y, tilt, 1.34, dark)
     arrow(x, y, tilt, 1.12, white)
     arrow(x, y, tilt, 0.72, blue)
-    metric(42, 121, "RANGE", one((goal - pos):Length2D() * 0.0254), "m", 39)
-    text("TIME TO LAND", 24, 966, 121, muted, 2)
-    text(one(b:GetNWFloat("v1_time")) .. " s", 39, 966, 169, white, 2)
+    metric(42, 108, "GROUND RANGE", one((goal - pos):Length2D() * 0.0254), "m", 39)
+    metric(301, 108, "REL ALT", signed((pos.z - 50 - goal.z) * 0.0254), "m", 39)
+    metric(563, 108, "APEX RISE", one((peak - start.z) * 0.0254), "m", 39)
+    text("TIME TO LAND", 24, 966, 108, muted, 2)
+    text(one(b:GetNWFloat("v1_time")) .. " s", 39, 966, 156, white, 2)
 end
 local function offset(b, goal)
     local p = b:GetPos() - goal
@@ -1429,7 +1440,7 @@ local function drawScreen(b, hdg)
         else
             profile(b, goal)
         end
-        timeline(s, b:GetNWBool("v1_powered"))
+        timeline(s, b:GetNWBool("v1_powered"), b:GetNWBool("v1_early"))
     end
     C.drawFeeds(font[20])
 end

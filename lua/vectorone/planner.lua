@@ -61,15 +61,19 @@ local function plan(trajectory, heights, start, goal, preferred, initial, entry,
         return
     end
     local highest = math.max(unpack(heights))
+    local steep = start.z - goal.z > max(900, 0.6 * distance)
+    local function earlyExit(height, departure, bend)
+        add(trajectory.powered(start, goal, height, initial, entry, departure, 0, bend, "early"))
+    end
     local function crossing(height, departure, approach, bend)
         local quick = trajectory.powered(start, goal, height, initial, entry, departure, approach, bend)
         add(quick)
         if quick and departure == 0 and approach == 0 and quick.total > quick.up.time + quick.down.time + 0.1 then
-            add(trajectory.powered(start, goal, height, initial, entry, departure, approach, bend, false, true))
+            add(trajectory.powered(start, goal, height, initial, entry, departure, approach, bend, "smooth"))
         end
         if quick and quick.across.speed > trajectory.baseSpeed + 1 then
             -- A slower approach can clear an obstacle that a faster ramp hits.
-            add(trajectory.powered(start, goal, height, initial, entry, departure, approach, bend, true))
+            add(trajectory.powered(start, goal, height, initial, entry, departure, approach, bend, "standard"))
         end
     end
     local prevHeight, prevArc
@@ -98,6 +102,21 @@ local function plan(trajectory, heights, start, goal, preferred, initial, entry,
         crossing(height, 0.55, 0)
         crossing(height, 0, 0.55)
         crossing(height, 1, 1)
+        if steep then
+            earlyExit(height, 0)
+            earlyExit(height, 0.55)
+            -- A small detour near the release point can save a large
+            -- vertical climb over a roof fixture or a neighboring tower.
+            if i == 1 or i == #heights or height == highest or i % 4 == 0 then
+                for _, offset in ipairs({ 120, 320, 860, 1780 }) do
+                    if offset > distance * 0.45 then
+                        break
+                    end
+                    earlyExit(height, 0, offset)
+                    earlyExit(height, 0, -offset)
+                end
+            end
+        end
         -- Compare both sides at nominal, high and low altitudes. Each bow
         -- stays in the same ranked queue and needs the full clearance test.
         if i == 1 or i == #heights or height == highest then

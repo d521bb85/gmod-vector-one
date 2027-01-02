@@ -185,7 +185,7 @@ for _, gravity in ipairs({ 300, 450, 600, 750, 900 }) do
                 if route then
                     approved = approved + 1
                     local packet = data.chart({ arc = route, start = zero }, traj.sample)
-                    assert(#packet == 165 and packet == data.chart({ arc = route, start = zero }, nil))
+                    assert(#packet == 198 and packet == data.chart({ arc = route, start = zero }, nil))
                     local cache = {}
                     local points = assert(data.path(cache, packet))
                     assert(data.path(cache, packet) == points and not data.path(cache, "error"))

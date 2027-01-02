@@ -62,6 +62,12 @@ The horizontal motion starts after `0.20 + departure × climbTime` seconds. It f
 
 When there is spare time on a crossing with zero departure and approach fractions, the planner also tries stretching each vertical maneuver toward 39% of the route duration. It solves for a lower peak vertical speed while retaining the entry and exit speeds. This can prevent a high horizontal thrust demand from coinciding with a sudden reduction in lift.
 
+### Steep descent
+
+When the release point is more than 900 SU above the site and the drop exceeds 60% of the horizontal distance, the planner also tries crossing early. It starts lateral motion 0.20 s after release or after an additional 55% of the climb. Direct paths compete with left and right bows of 120, 320, 860 and 1,780 SU within the same 45% range limit. The hull sweep and thrust reserve checks apply to every option.
+
+This profile joins climb and descent at the summit with no level hold. A crossing that cannot fit within that interval is discarded. The descent ramp allows up to `0.73 g` downward acceleration and 825 SU/s² braking. Peak sink speed is limited to the lower of 2,320 SU/s and `sqrt(0.5 × g × 18000)`, keeping vertical drag within half the capsule weight. The horizontal transfer can finish well before touchdown. The timeline marks braking at the later of the horizontal brake point and the start of the vertical brake ramp.
+
 ### Speed and braking distance
 
 The speed limits vary continuously with range. Both the air load and the space available for acceleration and braking limit the selected speed.

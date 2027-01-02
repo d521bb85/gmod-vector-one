@@ -42,6 +42,10 @@ The computer checks the site again at launch. If the accepted point moves, inspe
 
 The capsule lifts vertically while turning and retracting its gear. The display lowers and moves away to clear more of the windscreen. The profile on the left shows the planned path and the actual vehicle. **Coast** and **Flip** describe a ballistic arc. **Cruise** and **Turn** describe a powered crossing. The spacing of events on the timeline reflects their duration. The clock counts from liftoff.
 
+On a steep drop the ship may cross the roof during ascent and enter **Descent** before the landing burn. **Ground Range** can reach zero while the capsule is still moving down. **Rel Alt** shows the signed height of the landing datum above the destination. A negative reading means the destination is higher. **Apex Rise** is the planned height gain above launch.
+
+![Descent from a rooftop with 4.6 m of horizontal range and 282.3 m of height remaining](images/roof-descent.png)
+
 | Instrument | What it tells you |
 | --- | --- |
 | **ALT AGL** | Height above the surface directly below the capsule. It can change abruptly when the capsule crosses a roof edge. |

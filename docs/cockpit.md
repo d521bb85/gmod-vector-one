@@ -73,7 +73,7 @@ The server publishes readings on the root entity every 80 ms. The client also re
 | --- | --- |
 | Terrain | `v1_wanted` is the request, `v1_goal` is the accepted destination and `v1_planned` authorizes the route. The footer shows range, slope from 1° up, or the rejection reason. An adjusted site gives displacement priority over slope. |
 | Countdown | `v1_count` drives the central clock. `v1_time` schedules the checks. **Cancel** sends the active trip number. |
-| Profile | `v1_start`, `v1_peak`, `v1_chart` and the live body position place the ship against the reference. `v1_powered` selects the stage names. `v1_trim` indicates course correction. |
+| Profile | `v1_start`, `v1_peak` and `v1_chart` define the reference. `v1_profile` advances the solid stroke. The body position drives the ship symbol. `v1_powered` and `v1_early` select the stage names. `v1_trim` indicates course correction. |
 | Alignment | `CAPTURE`, `LAND` and `SETTLE` show horizontal error and velocity in cabin axes, sink rate and gear state. The four gauges show signed vertical trim in centimeters. A filled ring means the corresponding physical shoe is within ground contact tolerance. The counter shows the number of supported shoes. |
 | Fault | The panel shows the interruption reason and holds progress. |
 | Report | `v1_report` identifies a completed trip. **Next Flight** dismisses that result locally and reveals the chart. A launch still requires a destination. |
@@ -90,7 +90,9 @@ The server samples the commands sent to Wiremod, after deadband and saturation. 
 
 ### Profile and landing sight
 
-[flightdata.lua](../lua/vectorone/flightdata.lua) samples a reference once per fit. It encodes 33 pairs in 165 digits. Two digits encode normalized progress along the direct ground track (0–99). Three encode altitude from the lower endpoint to the peak (0–999). Sample indices 0, 16, 26 and 32 retain release, apex, braking and the end of the reference. Decoding validates length and digits and caches the result.
+[flightdata.lua](../lua/vectorone/flightdata.lua) samples a reference once per fit. It encodes 33 pairs in 198 digits. Each pair uses three digits each for normalized ground track and height above the lower endpoint (0–999). Sample indices 0, 12, 25 and 32 retain release, apex, braking and the end of the reference. Decoding validates length and digits and caches the result.
+
+The server maps elapsed reference time to a fractional sample index, starting at −1 for liftoff. This distinguishes consecutive points with identical ground range. The client smooths the index and ignores backwards updates within a trip. A new trip or reference resets the cursor. The dash pattern stays anchored to the reference vertices as the solid portion grows.
 
 Solid and dashed strokes distinguish elapsed and remaining path. The ship symbol uses measured position and inclination. The time estimate combines the remaining reference duration with a landing allowance of 1.72–2.50 s based on the surveyed slope. Under terminal control it uses the longer of a height-based descent estimate and the horizontal range divided by 240 SU/s. The plot is a side view, so a lateral detour also needs the plan view to show its shape. On final approach the sight centers on the active site, including a diversion. It remains usable when the target passes below the windscreen.
 
@@ -103,7 +105,7 @@ Solid and dashed strokes distinguish elapsed and remaining path. The ship symbol
 | Liftoff | 0 | `LIFT` |
 | Ascent | Upright climb duration | `BOOST` or `PITCH` |
 | Coast / Cruise | Release + burn duration | `COAST` |
-| Flip / Turn | Release + turn start | `FLIP` |
+| Flip / Turn / Descent | Release + turn or descent start | `FLIP` |
 | Braking | Release + brake start | `BRAKE` |
 | Approach | Release + reference duration | `CAPTURE` or `LAND` |
 | Touchdown | Approach + 1.72, 2.02 or 2.50 s by slope | First `SETTLE` |
