@@ -5,6 +5,7 @@ end
 local terrain = include("vectorone/terrain.lua")
 VectorOne = VectorOne or {}
 local V = VectorOne
+local propulsion = include("vectorone/propulsion.lua")
 local Z = Vector(0, 0, 1)
 local X = Vector(1, 0, 0)
 local Y = Vector(0, 1, 0)
@@ -259,7 +260,7 @@ local function canopy(c)
     hull:DrawShadow(false)
     weld(c, hull)
     c.shell = hull
-    c.baseMass = 128 + 8 * 9 + 6
+    c.baseMass = propulsion.mass
     b:SetNWEntity("v1_shell", hull)
 end
 function V.remove()
@@ -458,8 +459,8 @@ local function assemble(ply, p, test)
     local ph = b:GetPhysicsObject()
     c.ph = ph
     c.baseMass = 128 + 8 * 9
-    c.mainMax = 145000
-    c.sideMax = 41000
+    c.mainMax = propulsion.main
+    c.sideMax = propulsion.side
     for i = 1, 4 do
         attachEngine(c, i, polar(i) * 29 - Z * 20, Z, c.mainMax)
     end
@@ -719,11 +720,12 @@ local function resist(e, dv)
         ph:ApplyForceCenter(dv * ph:GetMass())
     end
 end
-local function motors(c, vert, side, lean, drag)
+local function motors(c, vert, side, lean, velocity)
     local ph = c.ph
     local mass = c.baseMass + #c.pads * padMass
     local g = -physenv.GetGravity().z
-    if drag then
+    local drag = trajectory.drag(c.arc, velocity)
+    if drag:LengthSqr() > 0.000001 then
         -- Apply only resistance directly. The Wire jets must produce the
         -- opposing force, subject to their real limits and current attitude.
         local dv = drag * engine.TickInterval()
@@ -748,22 +750,17 @@ local function motors(c, vert, side, lean, drag)
     local delta = math.rad(math.AngleDifference(c.homeYaw, c.body:GetAngles().y))
     local desiredYaw = clamp(delta * 4.8 + math.rad(c.spin or 0), -2.85, 2.85)
     local mz = 127000 * (desiredYaw - rates.z) * 9.4
-    -- Opposed pulses on the bidirectional jets rotate the hull during coast.
-    local main = clamp(force.z / 4, -c.mainMax * 0.065, c.mainMax * 0.91)
-    for i = 1, 4 do
-        local d = polar(i) * 29
-        setJet(c.jets[i], (main + (mx * d.y - my * d.x) / (2 * 29 * 29)) / c.mainMax)
-    end
-    local budget = abs(c.spin or 0) > 1 and 14700 or 8200
-    local yaw = clamp(mz / 116, -budget, budget)
-    local room = min(36500, c.sideMax - abs(yaw))
-    local a = clamp(force.x / 2, -room, room)
-    local b = clamp(force.y / 2, -room, room)
-    setJet(c.jets[5], (a - yaw) / c.sideMax)
-    setJet(c.jets[6], (a + yaw) / c.sideMax)
-    setJet(c.jets[7], (b + yaw) / c.sideMax)
-    setJet(c.jets[8], (b - yaw) / c.sideMax)
-    c.thrust = max(0, main / c.mainMax)
+    local m1, m2, m3, m4, power = propulsion.bells(force.z, mx, my)
+    local s1, s2, s3, s4 = propulsion.rcs(force.x, force.y, mz, abs(c.spin or 0) > 1)
+    setJet(c.jets[1], m1)
+    setJet(c.jets[2], m2)
+    setJet(c.jets[3], m3)
+    setJet(c.jets[4], m4)
+    setJet(c.jets[5], s1)
+    setJet(c.jets[6], s2)
+    setJet(c.jets[7], s3)
+    setJet(c.jets[8], s4)
+    c.thrust = power
 end
 -- A soft handover. Residual thrust damps the last downward motion
 -- until the shoes carry the load. A single high foot cannot declare LANDED.
@@ -965,7 +962,7 @@ local function tick(c, t)
             if tilt > 8 or d:Length() > 6 or flat(v):Length() > 25 then
                 c.recovery = t + 0.36
             end
-            motors(c, clamp(vertical, -g * 0.86, 610), hold, vector_origin)
+            motors(c, clamp(vertical, -g * 0.86, 610), hold, vector_origin, v)
             return
         end
     end
@@ -1008,7 +1005,11 @@ local function tick(c, t)
         side = flat(acc) + adjust
         aZ = acc.z + clamp(posErr.z * 5.2 + dv.z * 4.2, free and -125 or -460, 550)
         local angle, bank = attitude(r, u)
-        lean = r.dir * math.tan(angle) + cap(adjust * 0.00042, 0.13)
+        -- Let the main thrust vector carry sustained tracking corrections.
+        -- On coast preserve the flip and use short pulses for disturbances.
+        local thrust = acc.z + g - trajectory.drag(r, vel).z
+        local trim = free and vector_origin or cap(adjust * (0.78 / max(450, thrust)), 0.24)
+        lean = r.dir * math.tan(angle) + trim
         if r.bend then
             lean = lean + r.normal * bank
         end
@@ -1023,7 +1024,10 @@ local function tick(c, t)
         end
         -- A shove near the end of the arc may leave too little room for
         -- the reference profile. Switch to a controlled capture of the pad.
-        if u > r.top and (h < 67 or h < min(v.z, 0) ^ 2 / 2900 + 55) then
+        local sink = max(0, -v.z)
+        local available = 4 * c.mainMax * 0.82 * b:GetUp().z / (c.baseMass + padMass * 4) - g
+        local stopping = sink ^ 2 / (2 * clamp(available, 850, 1650))
+        if u > r.top and (h < 67 or h < stopping + 55) then
             c.final = true
         end
     else
@@ -1169,8 +1173,7 @@ local function tick(c, t)
             end
         end
     else
-        local drag = not c.final and r.powered and trajectory.drag(r, v)
-        motors(c, aZ, side, lean, drag)
+        motors(c, aZ, side, lean, v)
     end
     if c.testing and t > (c.nextLog or 0) then
         c.nextLog = t + 0.12

@@ -1,19 +1,57 @@
--- Compare reference paths before issuing expensive Source hull sweeps.
--- The score is in seconds. Favor short trips, reserve thrust, and avoid
--- spending altitude on a high arc when a lower crossing is competitive.
+-- Compare the same force profile that flies the route. Integrate in
+-- acceleration units so impulse / g is the equivalent hover time.
+local abs, sqrt, min, max = math.abs, math.sqrt, math.min, math.max
+local propulsion = include("vectorone/propulsion.lua")
+local mainLimit = 4 * propulsion.main / propulsion.mass
+local sideLimit = 2 * propulsion.translation / propulsion.mass
+local function estimate(r, demand)
+    local impulse, trim, peak, side = 0, 0, 0, 0
+    local function phase(lo, hi, n)
+        local dt = (hi - lo) / n
+        for i = 1, n do
+            local x, y, z = demand(r, lo + (i - 0.5) * dt)
+            -- Project into the available pitch and bank envelope. A
+            -- clipped thrust direction leaves work for the side jets.
+            local forward = math.Clamp(x, -1.286 * z, 1.482 * z)
+            local lateral = math.Clamp(y, -0.38 * z, 0.38 * z)
+            local len = sqrt(x * x + y * y + z * z)
+            local residual = sqrt((x - forward) ^ 2 + (y - lateral) ^ 2)
+            impulse = impulse + len * dt
+            trim = trim + residual * dt
+            peak = max(peak, len)
+            side = max(side, residual)
+        end
+    end
+    if r.powered then
+        local stop = r.total - r.across.fall / r.rate - r.tail
+        phase(0, r.burn, 12)
+        phase(r.burn, stop, min(28, math.ceil((stop - r.burn) / 0.38)))
+        phase(stop, r.total, 12)
+    else
+        phase(0, r.burn + r.cut, 12)
+        -- The analytic coast requires no translational thrust.
+        phase(r.brake - r.light, r.total, 12)
+    end
+    r.impulse = impulse
+    r.trim = trim
+    r.reserve = 1 - max(peak / mainLimit, side / sideLimit)
+    return r.reserve >= 0.15
+end
+
 local function plan(trajectory, heights, start, goal, preferred, initial, entry, clear)
     local candidates = {}
     local function add(r)
         if not r or r.total > 40 then
             return
         end
-        local penalty = math.abs(r.peak - preferred) * 0.0015
-        if r.peak > preferred then
-            penalty = (r.peak - preferred) * 0.00032
+        if not estimate(r, trajectory.demand) then
+            return
         end
-        r.cost = r.total + penalty + (r.powered and 0.8 + r.total * 0.075 or 0)
+        local load = (r.impulse + 1.5 * r.trim) / r.g
+        local margin = max(0, 0.4 - r.reserve)
+        r.cost = 0.36 * r.total + 0.64 * load + margin * margin * 12 + abs(r.peak - preferred) * 0.00008
         if r.bend then
-            r.cost = r.cost + 0.6 + math.abs(r.bend) / 1100
+            r.cost = r.cost + 0.15 + abs(r.bend) / 3200
         end
         r.order = #candidates + 1
         candidates[r.order] = r
@@ -26,6 +64,9 @@ local function plan(trajectory, heights, start, goal, preferred, initial, entry,
     local function crossing(height, departure, approach, bend)
         local quick = trajectory.powered(start, goal, height, initial, entry, departure, approach, bend)
         add(quick)
+        if quick and departure == 0 and approach == 0 and quick.total > quick.up.time + quick.down.time + 0.1 then
+            add(trajectory.powered(start, goal, height, initial, entry, departure, approach, bend, false, true))
+        end
         if quick and quick.across.speed > trajectory.baseSpeed + 1 then
             -- A slower approach can clear an obstacle that a faster ramp hits.
             add(trajectory.powered(start, goal, height, initial, entry, departure, approach, bend, true))
@@ -37,7 +78,7 @@ local function plan(trajectory, heights, start, goal, preferred, initial, entry,
         add(direct)
         -- Refine the first feasible rise instead of jumping a full altitude
         -- step when the lower arc narrowly missed a speed or brake limit.
-        if direct and not prevArc and prevHeight and height > prevHeight and distance >= 10000 then
+        if direct and not prevArc and prevHeight and height > prevHeight and distance >= 1800 then
             local low, high, best = prevHeight, height
             for _ = 1, 6 do
                 local mid = (low + high) * 0.5

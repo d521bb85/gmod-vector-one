@@ -14,7 +14,9 @@ The pilot chooses a location. The server decides whether the vehicle can reach i
 | [landinggear.lua](../lua/vectorone/landinggear.lua) | Server. Fits the ground plane, resolves four shoe positions and normals, limits descent and measures support. |
 | [terrain.lua](../lua/vectorone/terrain.lua) | Shared. Defines world bounds, ceiling and column traces, chart framing and candidate peak heights. |
 | [planner.lua](../lua/vectorone/planner.lua) | Server. Generates candidate routes, ranks them and asks the controller to test clearance. |
-| [trajectory.lua](../lua/vectorone/trajectory.lua) | Server. Computes reference position, velocity, acceleration, body attitude and resistance. |
+| [trajectory.lua](../lua/vectorone/trajectory.lua) | Server. Computes reference position, velocity, acceleration, body attitude and required thrust. |
+| [ballistic.lua](../lua/vectorone/ballistic.lua) | Server. Defines air resistance and joins boost and braking to a passive, drag-limited arc. |
+| [propulsion.lua](../lua/vectorone/propulsion.lua) | Server. Holds mass and force ratings and allocates collective, torque and translation to the eight jets. |
 | [flightdata.lua](../lua/vectorone/flightdata.lua) | Shared. Encodes and decodes the plotted profile, signed thruster activity and landing statistics. |
 | [timeline.lua](../lua/vectorone/timeline.lua) | Shared. Records event times, transmits one flight snapshot and interpolates the display. |
 | [structure.lua](../lua/vectorone/structure.lua) | Client. Builds the cabin and exterior meshes, defines screen geometry and animates the hatch, legs and jets. |

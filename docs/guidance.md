@@ -38,7 +38,7 @@ lower     = max(zr + 201, zg + 241)
 upper     = top − 190
 ```
 
-An empty interval rules out the flight. The search starts with the preferred peak clipped to the interval. It samples up to 15 higher peaks and six lower peaks. On routes of at least 10,000 SU, a transition from an infeasible direct ballistic solution to a feasible higher one triggers six bisection steps. This refines the motion solution before collision testing.
+An empty interval rules out the flight. The search starts with the preferred peak clipped to the interval. It samples up to 15 higher peaks and six lower peaks. On routes of at least 1,800 SU, a transition from an infeasible direct ballistic solution to a feasible higher one triggers six bisection steps to refine the initial height before collision testing.
 
 ## Generate reference paths
 
@@ -46,11 +46,13 @@ An empty interval rules out the flight. The search starts with the preferred pea
 
 ### Ballistic arc
 
-A powered climb builds vertical and horizontal velocity. During the free portion, nominal vertical acceleration is `−g` and nominal horizontal acceleration is zero. A retrograde burn removes horizontal speed and limits the descent rate.
+The powered climb builds speed, free flight spends that speed against gravity and drag, and a retrograde burn arrests the remaining motion. Each acceleration transition uses the cubic function `S(x) = x²(3 − 2x)` with the input clamped to [0, 1]. Integrating a transition twice gives velocity and displacement. The displacement includes a correction of `w² / 10` for a unit transition with half-width `w`.
 
-The solver fits the descent backward from the terminal conditions. It then fits the climb using the release speed and the requested peak. The thrust transitions use the cubic function `S(x) = x²(3 − 2x)` with the input clamped to [0, 1]. Integrating each acceleration transition twice gives velocity and displacement. The displacement includes a correction of `w² / 10` for a unit transition with half-width `w`.
+[The ballistic solver](../lua/vectorone/ballistic.lua) treats horizontal and vertical resistance separately. During a coast of duration `t` starting at horizontal speed `v0`, horizontal speed is `v0 / (1 + v0 t / 6300)` and displacement is `6300 ln(1 + v0 t / 6300)`. For vertical cutoff speed `u`, the remaining rise is `9000 ln(1 + u² / (18000 g))`. The drop from rest to downward speed `w` is `−9000 ln(1 − w² / (18000 g))`.
 
-The nominal pitch transition is centered 0.40 s after release with a half-width of 0.22 s. Variants add 0.75 or 1.65 s of upright acceleration. This lets the vehicle clear a nearby ridge before gaining much horizontal speed. Up to 16 fits adjust the rise duration in 0.07 s steps. Horizontal acceleration must stay below 1,100 SU/s², braking demand at or below 1,190 SU/s² and initial pitch below 93% of the planned forward tilt limit.
+The solver works backward from terminal descent, then fits the climb and the horizontal range. Bounded Newton iterations match the powered ramps to free flight in position, speed and acceleration. An unsuccessful fit discards that candidate. There is no nominal translational thrust between the end of cutoff and the start of ignition. Attitude changes and tracking errors can still fire jets.
+
+The initial pitch transition is centered 0.40 s after release with a half-width of 0.22 s. Variants add 0.75 or 1.65 s of upright acceleration to clear a nearby ridge. The solver tries up to 20 burn durations, expanding the search interval and then bisecting the first feasible bracket to within 0.015 s when the iteration budget allows. The horizontal acceleration coefficient must stay below 1,100 SU/s², the braking coefficient at or below 1,190 SU/s² and the initial pitch estimate below 93% of the forward tilt target.
 
 ### Powered crossing
 
@@ -58,19 +60,23 @@ Independent velocity profiles cover the vertical climb, horizontal traverse and 
 
 The horizontal motion starts after `0.20 + departure × climbTime` seconds. It finishes `0.30 + approach × descentTime` seconds before the end. The planner tests fraction pairs (0, 0), (0.55, 0), (0, 0.55) and (1, 1). The total duration must accommodate both axes. If vertical travel needs longer, horizontal motion stretches to match. If horizontal travel needs longer, the capsule can hold altitude between climb and descent.
 
+When there is spare time on a crossing with zero departure and approach fractions, the planner also tries stretching each vertical maneuver toward 39% of the route duration. It solves for a lower peak vertical speed while retaining the entry and exit speeds. This can prevent a high horizontal thrust demand from coinciding with a sudden reduction in lift.
+
 ### Speed and braking distance
 
-The speed limits vary continuously with range. The powered speed increase is constrained by the horizontal air load and the space available for both ramps.
+The speed limits vary continuously with range. Both the air load and the space available for acceleration and braking limit the selected speed.
 
 ```text
 rangeSpeed     = 1640 + 300 S((d − 10000) / 32000)
-cruiseLimit    = min(rangeSpeed, max(1640, sqrt(5000 × 1.26 × g)))
-ballisticLimit = max(cruiseLimit, 1730 + 0.4 × (cruiseLimit − 1640))
-a              = min(0.84 × g, 590)
-poweredLimit   = min(cruiseLimit, 0.84 × sqrt(a × d / 1.5))
+airLimit       = sqrt(6300 × 1.26 × g)
+cruiseLimit    = min(rangeSpeed, airLimit)
+coastEntryMax  = min(airLimit, max(cruiseLimit, 1730 + 0.4 × (cruiseLimit − 1640)))
+boost          = min(1.10 × g, 710)
+brake          = min(0.84 × g, 590)
+poweredLimit   = min(cruiseLimit, 0.84 × sqrt(d / (0.75 × (1/boost + 1/brake))))
 ```
 
-At `g = 600`, the powered cruise limit rises from 41.7 to 49.3 m/s over approximately 254–1,067 m. Each horizontal ramp from or to rest uses `0.75 × speed² / a` SU before retiming. At 504 SU/s² this reserves about 102 m to brake from 1,640 SU/s and 142 m from 1,940 SU/s. The short-route limit leaves at least 29% of the horizontal distance between ramps. The planner also considers a 1,640 SU/s speed cap if the fitted traverse permits more than 1,641 SU/s. Different ramp lengths can change which paths clear a building.
+At `g = 600`, the powered cruise limit rises from 41.7 to 49.3 m/s over approximately 254–1,067 m. The two ramps have separate limits. Each covers `0.75 × speed² / acceleration` SU before retiming. At a braking limit of 504 SU/s² this reserves about 102 m to brake from 1,640 SU/s and 142 m from 1,940 SU/s. The short-route limit leaves at least 29% of the horizontal distance between ramps. The planner also considers a 1,640 SU/s cap when the fitted traverse permits more than 1,641 SU/s. Different ramp lengths can change which paths clear a building.
 
 ### Lateral detours
 
@@ -78,15 +84,19 @@ At the first, highest and last sampled peaks, the planner tests both signs of a 
 
 ### Rank and sweep
 
-[The planner](../lua/vectorone/planner.lua) rejects references longer than 40 s to leave time for lift and landing. It ranks the remaining candidates by the sum of these costs.
+[The planner](../lua/vectorone/planner.lua) rejects references longer than 40 s to leave time for lift and landing. It samples the thrust acceleration needed to track each candidate after gravity and air resistance. A midpoint sum estimates the integral of its magnitude, or impulse per unit mass. A second sum estimates horizontal demand beyond the pitch and bank limits. Dividing by `g` expresses both quantities as equivalent seconds of hover.
 
-| Term | Cost |
+The planner uses 12 samples per powered end and up to 28 in the middle of a powered crossing. It skips passive coast. It rejects a path if the sampled demand leaves less than 15% of nominal authority on either the mains or side jets. This estimate uses stowed mass and the planned attitude. Actual rotation, tracking corrections and external impacts can consume that margin.
+
+| Term | Cost in seconds |
 | --- | --- |
-| Duration | Seconds from release to terminal approach |
-| Excess peak height | 0.00032 per SU above the preferred peak |
-| Reduced peak height | 0.0015 per SU below the preferred peak |
-| Powered flight | 0.8 plus 7.5% of reference duration |
-| Lateral bend | 0.6 plus absolute midpoint offset divided by 1,100 |
+| Duration from release to terminal approach | 0.36 × duration |
+| Estimated engine effort | 0.64 × (integrated thrust acceleration + 1.5 × lateral excess integral) / g |
+| Smallest sampled thrust reserve as a fraction | 12 × max(0, 0.40 − reserve)² |
+| Deviation from the preferred peak | 0.00008 per SU above or below |
+| Lateral bend | 0.15 plus absolute midpoint offset divided by 3,200 |
+
+These weights balance travel time and control effort within the available path families. The effort estimate measures commanded motion in game units. Vector One has unlimited fuel.
 
 Generation order breaks ties. The server sweeps the body between samples separated by at most 0.12 s. The hull extends 35 SU below and 122 above its center. Its horizontal half-width is 106 SU for segments ending before 0.42 s and 112 thereafter. A collision, solid start or center outside the world rejects the path. On the next candidate, the server checks the corresponding blocked interval first. It still tests every segment of an accepted route.
 
@@ -115,17 +125,19 @@ Each physics tick samples the path at the elapsed reference time. Let `e` be des
 
 During free coast the controller ignores horizontal errors below 3 SU when velocity error is also below 4 SU/s. Cross-track displacement above 18 SU, horizontal speed error above 80 SU/s or vertical speed error above 105 SU/s triggers a correction indication. A disturbance normally changes motor demand while the reference clock continues.
 
-Attitude looks 0.18 s ahead. A ballistic route pitches toward the destination, turns through vertical near the apex, leans against the motion and comes upright as braking ends. A powered crossing aims the main engines to supply vertical support and the horizontal demand from acceleration and air resistance. A bend also commands bank.
+Attitude looks 0.18 s ahead. Powered segments align the main engines with the predicted thrust demand. The controller also leans into sustained position corrections and banks for detours. A ballistic route pitches toward the destination, turns through vertical near the apex, leans against the motion and comes upright as braking ends. The reversal target depends on the braking demand, with 5° of lead and limits of 12° and 43°.
 
-The powered model applies horizontal resistance opposite actual horizontal velocity, with magnitude `min(speed² / 5000, 1.30 g)`. Each welded mass receives its share of the [impulse](https://wiki.facepunch.com/gmod/PhysObj:ApplyForceCenter) over the [physics tick](https://wiki.facepunch.com/gmod/engine.TickInterval), limiting the moment that a force on the root alone would create. The jets compensate for this resistance. The model is inactive during upright climb, ballistic flight and terminal control.
+The resistance model opposes measured motion from climb through terminal capture. Horizontal acceleration has magnitude `min(speedXY² / 6300, 1.30 g)`. Vertical acceleration has magnitude `min(speedZ² / 18000, 1.50 g)`. The caps bound the response to impacts. Each welded mass receives its share of the [impulse](https://wiki.facepunch.com/gmod/PhysObj:ApplyForceCenter) over the [physics tick](https://wiki.facepunch.com/gmod/engine.TickInterval), limiting the unwanted moment from applying force only to the root. The controller subtracts the contribution of drag from the force requested of the engines.
 
-At constant speed and `g = 600`, the predicted pitch is about 41.9° at 1,640 SU/s and 51.4° at 1,940 SU/s. The forward limit is 56°. The model omits wind, vertical drag and atmospheric density changes.
+At constant altitude and speed with `g = 600`, the predicted forward pitch is about 35.4° at 1,640 SU/s and 44.9° at 1,940 SU/s. The forward limit is 56°. The two resistance coefficients approximate a capsule in the game. The model omits wind, air density variation, changes in projected area with attitude and aerodynamic moments.
 
 ### Allocate thrust
 
 The mixer adds gravity compensation, converts the desired force to body coordinates and accounts for the mass of fitted plates. It compares the desired up vector with the body axis and damps measured angular rates. The heading loop combines yaw error with the turn rate from the climb program.
 
-The four main thrusters sit 29 SU from the axis at azimuths of 45°, 135°, 225° and 315°. Equal commands produce axial thrust. Differential commands supply pitch and roll. Two lateral pairs act along local X and Y. Common input within a pair translates the craft and opposing input creates yaw. The mixer reserves yaw authority before allocating the remaining lateral force.
+The four main thrusters sit 29 SU from the axis at azimuths of 45°, 135°, 225° and 315°. Equal commands produce axial thrust. Differential commands supply pitch and roll. Two lateral pairs act along local X and Y. Common input within a pair translates the craft and opposing input creates yaw.
+
+[The mixer](../lua/vectorone/propulsion.lua) scales pitch and roll together when a main unit reaches its limit, preserving collective thrust. It reserves yaw authority and distributes yaw across the two lateral pairs according to the translation each is already supplying. With translation `a` and yaw contribution `b`, a pair needs total absolute command `|a + b| + |a − b| = 2 max(|a|, |b|)`. Overlapping the two commands can reduce the total while maintaining the same torque.
 
 The nominal force scales are 145,000 per main unit and 41,000 per side unit. The mixer clamps each Wire input to [−1, 1] and zeros magnitudes below 0.0105. The main collective permits small reverse commands for attitude control. The flight body moves through physics, so a saturated jet or collision can produce real tracking error.
 
@@ -133,7 +145,9 @@ The nominal force scales are 145,000 per main unit and 41,000 per side unit. The
 
 After the reference apex, while the vehicle is more than 28 SU above its target, the controller rechecks the approach roughly every 0.26 s. A blocked site or a height change greater than 8 SU triggers a search within 900 SU of the request. If that search fails, the controller attempts to return to the launch site.
 
-For a small diversion, the tracker blends the endpoint displacement into the reference. A horizontal change over 385 SU, vertical change over 140 SU or remaining height below 190 SU switches to terminal control. Low clearance or insufficient braking distance on descent can also trigger early capture.
+For a small diversion, the tracker blends the endpoint displacement into the reference. A horizontal change over 385 SU, vertical change over 140 SU or remaining height below 190 SU switches to terminal control.
+
+The stopping estimate uses measured sink speed and the vertical component of 82% main thrust at current tilt, allowing for gravity and deployed mass. It bounds the estimated deceleration to 850–1,650 SU/s² and adds 55 SU to the calculated braking distance. The craft switches to terminal control below this threshold or below 67 SU after the apex.
 
 The struts start extending during braking. The nominal delay is 46% of the braking interval, bounded to allow time for the mechanical stroke. Powered crossings also wait until the last 1.65 s of the reference. An early transition to terminal control commands deployment immediately.
 

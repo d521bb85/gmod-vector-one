@@ -28,7 +28,30 @@ Run `python tools/dev.py check` after [setup](../CONTRIBUTING.md). The [test dri
 | [Console](../tests/console.lua) | Physical arm lengths, elbow clearance, centering, travel and window coverage in planning, countdown, flight, landing and parking. |
 | [Cameras](../tests/cameras.lua) | Body-relative camera poses, view order, capture budget at 20, 60, 144 and 240 FPS, nested renders, an empty seat, reboarding and capture failure. |
 
-The trajectory sweep spans five gravities, twelve distances, six changes in elevation and eight headings. Of 2,880 inputs, 2,118 yield sampled trajectories and 762 fall outside the solver envelope. The planner suite also checks 60 reference cases. Rejecting an infeasible input is an expected result.
+The trajectory sweep spans five gravities, twelve distances, six changes in elevation and eight headings. Of 2,880 inputs, 2,112 yield sampled ballistic trajectories and 768 fall outside that single-arc envelope. The planner suite also checks 60 reference cases. A rejected direct arc can still have a valid route at another altitude or with a powered segment.
+
+[Guidance tests](../tests/guidance.lua) reconstruct the force and torque of 4,859 nozzle mixes. The yaw allocator uses less absolute command than an equal split in 296 cases and never more in this grid. On 165 open routes the impulse estimates agree within 2% with 240 samples in world coordinates. Tests check the endpoint state, the continuity of the 97 passive arcs and the loss of mechanical energy throughout free flight. The set includes 56 stretched crossings.
+
+## Flight guidance on gm_boreas
+
+The [flight comparison](boreas-guidance.csv) records six paired cases and four additional disturbance flights in single-player Sandbox with Wiremod at 15 ms per tick. The baseline uses commit `7f5365c`. Both runs use the same requested sites and starting headings. Initial settling can shift an origin by a fraction of a Source unit. Case 2 includes a world velocity change of (120, 12, 24) SU/s during coast in both runs.
+
+**Command impulse** sums each channel's absolute Wire command multiplied by its force rating and the physics tick interval from lift through load transfer. This includes reverse commands and attitude corrections. It is a proxy for actuator use. The baseline models air resistance only in horizontal powered motion, so these comparisons include changes in simulated physics as well as control and route choice.
+
+| Range | Guidance | Time in seconds, baseline → guidance | Change in summed command impulse |
+| ---: | --- | ---: | ---: |
+| 27.59 m | Ballistic | 8.35 → 8.28 | −0.9% |
+| 99.47 m | Powered | 11.55 → 11.55 | −0.7% |
+| 218.22 m | Ballistic | 12.40 → 12.33 | +5.1% |
+| 416.36 m | Powered | 15.55 → 17.70 | +24.2% |
+| 627.61 m | Powered | 23.08 → 22.45 | −9.0% |
+| 910.43 m | Powered | 28.56 → 27.88 | −12.5% |
+
+Across the six pairs, total RCS command impulse fell 48.7%, main impulse fell 1.1%, combined impulse fell 2.5% and total flight time rose 0.7%. The 416 m descent switched from a vacuum arc peaking at 72.0 m/s to a powered crossing peaking at 42.5 m/s. The two longest crossings used 11.0% less combined impulse and took 2.5% less time in aggregate. Individual routes can take longer or require more thrust.
+
+The four disturbance cases add velocity to the central body during coast (160, −45, −70), braking (24, 128, −160), settling (47, 0, 140) and reversal (110, 45, 65) in world SU/s. The first two share one assembly. The settling case lifted the craft off its feet and produced two contact events. All ten guidance flights ended in `READY` with four supported feet. The largest measured horizontal offset was 1.36 cm. The harness also checked all eight signed indicators against Wire commands at 2,145 sampling instants.
+
+A separate planner replay on 12 sites checked the swept paths between release and terminal approach for all 132 directed pairs. It found 53 ballistic and 79 powered solutions, including nine lateral detours. The mean planning time was 8.08 ms and the slowest case took 43.45 ms. These timings exclude the initial ground survey, the liftoff shaft and rendering. The replay measures clearance only.
 
 ## Adaptive gear on gm_boreas
 
@@ -63,6 +86,8 @@ Use single-player Sandbox with Wiremod enabled. Record the map, gravity, startin
 A useful set of environments includes `gm_construct` for roofs and props, the low ground on `gm_flatgrass` for negative world elevations, `gm_bigcity` for buildings and a terrain map with steep changes in height. Add an open map for long traverses. Save unrelated builds before changing maps or injecting faults.
 
 ## Flight records on eight maps
+
+The datasets below cover separate controller configurations. Their speeds, attitude, performance and landing statistics describe those recorded trials. The paired guidance results above use the current drag and thrust model.
 
 [flights.csv](flights.csv) contains **52 landings**. Each row identifies the series, map and scenario. Start and target XY coordinates use Source units. The column suffixes give the units for time, distances, speed and tilt. Final offset is horizontal distance to the **accepted site**, including a diversion. A small offset can coexist with a large change from the requested point.
 

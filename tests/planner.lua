@@ -42,7 +42,17 @@ return function(env, trajectory, addon, c, vec, close)
         openSide = sign
         local bend = assert(plan(4200, 2100, 4100))
         assert(bend.powered and bend.bend * sign > 0, "failed to go around the obstacle")
-        local mid = trajectory.sample(bend, bend.delay + bend.across.time / (2 * bend.rate))
+        -- Unequal boost and brake limits place midrange away from mid-time.
+        local lo, hi = 0, bend.total
+        for _ = 1, 20 do
+            local t = (lo + hi) * 0.5
+            if trajectory.sample(bend, t).x < bend.start.x + bend.d / 2 then
+                lo = t
+            else
+                hi = t
+            end
+        end
+        local mid = trajectory.sample(bend, (lo + hi) / 2)
         close(mid.y, bend.bend, 0.01)
         bows[#bows + 1] = bend
     end
@@ -78,9 +88,11 @@ return function(env, trajectory, addon, c, vec, close)
         assert(drag:Dot(velocity) < 0 and drag.z == 0)
         close(r.g * math.tan(angle), -drag:Dot(r.dir), 0.01)
         for i = 0, 8 do
-            local t = r.burn + 1.6 + (r.turnAt - r.burn - 3.2) * i / 8
+            local lo, hi = math.max(r.burn, r.up.time), math.min(r.turnAt, r.total - r.down.time)
+            assert(hi > lo)
+            local t = lo + (hi - lo) * i / 8 - 0.18
             local pitch = math.deg(trajectory.attitude(r, t))
-            assert(pitch > 45 and pitch < 53, "powered cruise lost its forward pitch")
+            assert(pitch > 40 and pitch < 47, "powered cruise lost its forward pitch")
         end
         local brakeTime = r.total - 0.30 - 0.5 * r.across.fall / r.rate
         assert(trajectory.attitude(r, brakeTime) < -0.15, "missing braking reversal")
@@ -89,9 +101,9 @@ return function(env, trajectory, addon, c, vec, close)
     end
     cruise(best)
     cruise(assert(trajectory.powered(vec(-14345, 14784, -8003), vec(14653, -14725, -8192), -5141, 123, 140, 0, 0)))
-    close(trajectory.drag(direct, vec(1640, 0, 40)):Length(), 0)
-    close(trajectory.drag(best, vec(0, 0, -135)):Length(), 0)
-    close(trajectory.drag(best, vec(300, -400, 40)):Length(), 50)
+    assert(trajectory.drag(direct, vec(1640, 0, 40)).x < 0)
+    close(trajectory.drag(best, vec(0, 0, -135)).z, 135 ^ 2 / 18000)
+    close(trajectory.drag(best, vec(300, -400, 40)):Length2D(), 500 ^ 2 / 6300)
     assert(trajectory.drag(best, vec(3000, 4000, 0)):Length() <= best.g * 1.3 + 0.001)
     print("Sustained powered pitch, opposing air load and braking transition passed.")
     -- Compare the horizontal schedule across the range envelope at normal

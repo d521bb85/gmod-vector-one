@@ -104,6 +104,9 @@ local env = setmetatable({
         AngleDifference = delta,
     }, { __index = math }),
 }, { __index = _G })
+env.include = function(name)
+    return loadIn(env, name)
+end
 local traj = loadIn(env, "vectorone/trajectory.lua")
 local zero = vec(0, 0, 0)
 for _, turn in ipairs({ 0, 1, -45, 90, -133, 179.9, 180 }) do
@@ -274,9 +277,6 @@ env.CreateConVar = function()
             return false
         end,
     }
-end
-env.include = function(name)
-    return loadIn(env, name)
 end
 env.hook = {
     Add = function(_, id, fn)
@@ -501,6 +501,7 @@ roof, stepped = 4000, true
 assert(addon.plan(c, goal), "lower sky sector")
 stepped = false
 dofile("tests/planner.lua")(env, traj, addon, c, vec, close)
+dofile("tests/guidance.lua")(env, traj, vec, close)
 dofile("tests/landinggear.lua")(env, loadIn, vec, close, callbacks["VOne.Physics"])
 do
     local cast = env.util.TraceLine
