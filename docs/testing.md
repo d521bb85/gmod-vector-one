@@ -1,74 +1,127 @@
-# Flight validation
+# Validation
 
-## v0.8.1 cockpit and recovery checks
+[Development setup](../CONTRIBUTING.md) · [Flight guidance](guidance.md) · [Cockpit](cockpit.md) · [Recorded flights](flights.csv)
 
-Four additional uncrewed flights in single-player Sandbox reached **READY**. Offsets refer to the site accepted by the controller, including any diversion. These flights are separate from the v0.8.0 CSV.
+## What each test measures
 
-| Map | Test | Airborne time | Touchdown speed | Final offset |
-| --- | --- | ---: | ---: | ---: |
-| `gm_bigcity` | Street to rooftop, 75.5 m rise to apex | 9.67 s | 0.17 m/s | 0.4 cm |
-| `gm_construct` | Cancel, restart and inject a sideways impulse near the apex | 10.42 s | 0.17 m/s | 0.5 cm |
-| `gm_construct` | Block the roof in coast, divert by 3.66 m | 10.42 s | 0.17 m/s | 1.0 cm |
-| `gm_construct` | Add downward, lateral and angular velocity while braking | 10.35 s | 0.17 m/s | 1.4 cm |
+| Method | Question | Scope |
+| --- | --- | --- |
+| Lua 5.1 tests with engine stubs | Do the algorithms, input handlers and state transitions meet their contracts? | Repeatable without the game. The stubs approximate terrain, clocks, rendering and entities. |
+| Planner replay in a loaded map | Can a reference path clear the map's collision geometry? | Exercises site selection and hull sweeps. The vehicle stays on the ground. |
+| Physical flights in single-player Sandbox | Can the controller fly and settle with Wiremod thrust, constraints and contact forces? | Measured on selected maps, routes and disturbances. |
+| Cockpit captures and geometry probes | Do the screens, markers and camera views agree with the simulated world? | Checks framing and visibility in sampled poses. Pilot comfort and model fit also need a seated player. |
 
-Two separate failure checks covered a blocked destination during countdown and the loss of a main thruster after liftoff. The former stopped the launch and requested confirmation. The latter triggered **THRUSTER LOST** and zeroed the surviving jets. Wiremod logged an invalid physics object warning during deliberate thruster removal. This test verifies cutoff only.
+Game measurements below describe the stated test conditions. The CSV and the individual experiments are separate datasets. A route rejection, an interrupted test and a completed landing have different meanings. Only completed flights enter the landing counts.
 
-In-game captures covered the hatch travel, canceled and restarted countdowns, the profile and final alignment. Sight-line probes checked a visible point, a point behind the pilot, a point above the rim, terrain occlusion, the sill, the area below the craft and a return to visibility. The tests used the pilot camera without a seated player.
+## Repeatable checks
 
-## v0.8.0 validation
+Run `python tools/dev.py check` after [setup](../CONTRIBUTING.md). The [test driver](../tools/test.py) compiles each production Lua file, checks module paths, runs the Lua suite and verifies local documentation links.
 
-[Recorded flights (CSV)](flights.csv) includes start and target coordinates in Source units, flight statistics in SI units and the final controller state.
+| Suite | Coverage |
+| --- | --- |
+| [Controller and trajectory](../tests/run.lua) | Startup, assembly rollback, component loss, world limits, sky and ceiling changes, water, site validation, queued clicks, stale timers and countdown ownership. Twelve reference arcs, seven vertical climbs and a 2,880-case parameter sweep. |
+| [Planner](../tests/planner.lua) | Reference position, velocity, acceleration and attitude. Delayed departure, ranking, powered cruise, speed limits, drag, braking and detours. Basin, ridge, left and right bypass, obstructed approach and closed corridor. |
+| [Timeline](../tests/timeline.lua) | Event times, cursor and gate order at 20, 30, 60, 144 and 240 FPS. Late release, new fit, skipped stages, extended approach, bounce, delayed or missing telemetry, fault and repeat launch. |
+| [Cockpit](../tests/cockpit.lua) | Angled projection, button hit areas, input interruption, drag thresholds, anchored zoom, cache reuse, clipped paths, display modes, font sizes, preflight order, captions, sight lines and report dismissal. |
+| [Cameras](../tests/cameras.lua) | Body-relative camera poses, view order, capture budget at 20, 60, 144 and 240 FPS, nested renders, an empty seat, reboarding and capture failure. |
 
-### Route tests
+The trajectory sweep spans five gravities, twelve distances, six changes in elevation and eight headings. Of 2,880 inputs, 2,118 yield sampled trajectories and 762 fall outside the solver envelope. The planner suite also checks 60 reference cases. Rejecting an infeasible input is an expected result.
 
-Two uncrewed runs in single-player Sandbox used the in-game controller, Wiremod thrusters, physical landing feet and normal gravity. The first run flew 24 legs. The second flew 19. Each accepted leg went from countdown through liftoff, boost, pitch, coast, flip, braking, capture, landing and settling to **READY**. No sampled server progress value regressed by more than 0.001.
+## In-game test procedure
 
-| Map | Landings | With impulse | Surfaces and route | Largest final offset |
+Use single-player Sandbox with Wiremod enabled. Record the map, gravity, starting pose, requested and accepted points, route type and any intervention. Turn on `vone_log 1` to record events in `garrysmod/data/vectorone/flight.txt`. Turn it off with `vone_log 0`. The event log and the measurement CSV have different formats.
+
+1. **Spawn and board.** Use `!v1` on open ground. Approach and retreat while the hatch moves. Check the seal, rails, handle and rear jet fairing throughout travel. Board with **E** and inspect the seat, footwell and both mounts using **Left Alt**.
+2. **Plan.** Select points near each chart edge. Drag across the toolbar and release over **Launch**. Verify that neither the selection nor the flight state changes. Wheel over a landmark, test both zoom buttons and both centering methods. Pan until one endpoint and then both leave the chart. Only the intersecting part of the track should remain.
+3. **Arm and cancel.** Try a burst of clicks, start a countdown, cancel it and restart. Confirm the last request wins, the route survives cancellation and all three indicators clear and then complete in order. Block the site during countdown and check that liftoff is withheld.
+4. **Fly.** Try a short hop, a turn close to 180°, uphill and downhill routes and a long crossing. Check simultaneous climb, stow and yaw, followed by pitch-over with the legs clear. Watch the arm retract. Check event spacing and the three camera views during acceleration and braking.
+5. **Recover.** In an isolated test session, obstruct a destination in coast or apply a controlled impulse. Check the correction or diversion message, the accepted site and continuous timeline. The windscreen should lose an occluded target and reacquire it when visible. Alignment should remain readable throughout landing.
+6. **Land and repeat.** Check all four plates, stable support, the report and the returning navigation panel. Use **Next Flight** and verify that the chart opens at the landing site. Fly again and check the new trip clock.
+7. **Clean up.** Exit and run `vone_remove`. Check the seat, jets, hidden physics parts, plates and constraints. Test map cleanup with a separate craft.
+
+A useful set of environments includes `gm_construct` for roofs and props, the low ground on `gm_flatgrass` for negative world elevations, `gm_bigcity` for buildings and a terrain map with steep changes in height. Add an open map for long traverses. Save unrelated builds before changing maps or injecting faults.
+
+## Flight records on eight maps
+
+[flights.csv](flights.csv) contains **52 landings**. Each row identifies the series, map and scenario. Start and target XY coordinates use Source units. The column suffixes give the units for time, distances, speed and tilt. Final offset is horizontal distance to the **accepted site**, including a diversion. A small offset can coexist with a large change from the requested point.
+
+### Route tracking and disturbance rejection
+
+Series 1 and 2 contain 24 and 19 flights at normal gravity. The 43 flights include 17 undisturbed references, 17 coast impulses and nine flip impulses. The impulses act across or against the route and can include angular velocity.
+
+| Map | Landings | With impulse | Surface or route | Largest final offset |
 | --- | ---: | ---: | --- | ---: |
 | `gm_construct` | 10 | 6 | Concrete, roof and grass at three elevations | 1.1 cm |
-| `gm_flatgrass` | 5 | 3 | Raised concrete platform and grass below world zero | 1.1 cm |
+| `gm_flatgrass` | 5 | 3 | Raised concrete and grass below world zero | 1.1 cm |
 | `gm_bigcity` | 5 | 3 | Street and tar paper roof among tall buildings | 1.1 cm |
 | `gm_valley` | 5 | 3 | Concrete to raised terrain | 1.1 cm |
-| `gm_isles` | 3 | 2 | Short hop on the island | 1.1 cm |
-| `gm_genesis` | 5 | 3 | Outdoor grass | 1.1 cm |
-| `gm_fork` | 5 | 3 | Concrete near the eastern map boundary | 1.1 cm |
-| `gm_boreas` | 5 | 3 | Uneven snowy ground | 1.6 cm |
+| `gm_isles` | 3 | 2 | Short island hop | 1.1 cm |
+| `gm_genesis` | 5 | 3 | Open grass | 1.1 cm |
+| `gm_fork` | 5 | 3 | Concrete near the eastern boundary | 1.1 cm |
+| `gm_boreas` | 5 | 3 | Uneven snow | 1.6 cm |
 
-The first proposed crossing on `gm_isles` returned **NO CLEAR ARC**. The second run tried alternate points and flew an 8.7 m route. Rejected requests do not count as flights.
+Ground track ranged from 8.7 to 145.2 m. Maximum rise above departure was 75.8 m. Vertical speed at contact was 0.15–0.17 m/s and median final offset was 0.6 cm. All 43 flights reached `READY`. No sampled server progress value regressed by more than 0.001. One proposed island crossing returned **No clear arc** during site selection. The accepted island route measured 8.7 m.
 
-The 43 flights covered 8.7–145.2 m of horizontal travel. Peak rise above the departure surface reached 75.8 m. The runs included 26 impulses across or against the flight path, some with added angular velocity. Reported downward speeds at contact were 0.15–0.17 m/s. Median final horizontal error was 0.6 cm relative to the accepted site. These are game measurements on selected routes.
+### Rebound
 
-## Rebound tests
+Series 3 covers nine routes, including two on `gm_construct`. At 0.33 s after first contact the harness added 140 SU/s upward and 47 SU/s sideways to the root. All nine vehicles left `SETTLE`, regained contact and reached `READY`. The reported flight time used the second contact. Final offsets were 7.8–8.3 cm. No progress regression was recorded.
 
-A third run repeated one flight per route on the final controller, including two on `gm_construct`. The harness applied 140 units/s upward and 47 units/s sideways to the main body 0.33 seconds after initial contact. All nine flights left the settling state, made fresh contact and returned to **READY**. The report used the second touchdown time. Final offsets were 7.8–8.3 cm. No sampled progress value regressed.
+## Route selection and long flights
 
-Together the three runs recorded **52 landings on eight maps**. The first two runs preceded the final rebound handling and chart rendering changes.
+### Terrain clearance on `gm_isles`
 
-### Recovery checks on gm_construct
+A map replay used 13 sites, a fixed starting heading and 154 directed pairs at least 160 SU apart. The planner found 138 ballistic and 16 powered references. A restricted search on the same geometry found 131 of those routes. The difference of 23 measures the reach of the candidate search. The following four physical flights tested specific paths through that terrain.
 
-| Injected condition | Observed behavior |
-| --- | --- |
-| Cancel a countdown, then restart | The route remained selected and the next countdown used a new flight number. |
-| Place a frozen block on the chosen roof during countdown | The vehicle stayed grounded and asked for confirmation of a new point. |
-| Add the same obstacle during coast | The controller moved the target 144 units (3.66 m), landed 1.0 cm from it and reported **Adjusted landing site**. |
-| Hold the gear stow timer past the departure deadline | The vehicle returned to launch, settled and reported **Returned to launch**. |
-| Add downward, sideways and rotational velocity during braking | The vehicle settled 1.4 cm from the target with 0.17 m/s vertical speed at contact. |
-| Remove a main thruster during liftoff | The controller entered **FAULT**, reported **THRUSTER LOST** and zeroed all remaining commands. This test ends at power cutoff. |
+| Scenario | Airborne time | Touchdown speed | Final offset |
+| --- | ---: | ---: | ---: |
+| Powered uphill crossing | 16.50 s | 0.17 m/s | 0.9 cm |
+| Delayed pitch over a ridge | 11.71 s | 0.17 m/s | 1.1 cm |
+| Powered downhill crossing | 13.63 s | 0.17 m/s | 1.7 cm |
+| Powered lateral detour | 18.54 s | 0.17 m/s | 1.1 cm |
 
-These fault injections are separate from the three runs. A test harness ran the flights and captured the game camera at the pilot eye point without boarding. The captures use live game geometry and telemetry. They do not measure comfort, player model fit or mouse accuracy for every aspect ratio.
+All four reached `READY`. The ridge route used a site 36 SU from the request. The detour used an 860 SU lateral displacement around a virtual obstruction in the sweep test. The vehicle itself flew under physics control. A separate detour trial stopped when another vehicle approached the test area.
 
-## Cost and repeatable tests
+### Speed and braking on `gm_genesis`
 
-The second run timed the server physics callback with `SysTime()`. Across nine map visits, the median per visit ranged from 0.052 to 0.114 ms and the 95th percentile from 0.105 to 0.221 ms. The longest single callback took 8.51 ms. These figures include countdown revalidation and exclude rendering, initial point selection and the time spent by the harness looking for another route.
+Six uncrewed flights reached `READY`. Speed here is the planned horizontal component along the direct track. Brake range is the measured horizontal distance to the site on the first braking tick. Time runs from liftoff to contact.
 
-On `gm_construct`, a separate cockpit check timed the chart callback during initial rendering. A six-row batch peaked at 27.1 ms. With a coarse preview and a time check after each row, the observed peak was 10.9 ms. Full refinement took more frames. This single comparison is hardware-dependent.
+| Ground track | Profile | Speed | Brake range | Time | Touchdown speed | Final offset |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 71.9 m | Ballistic | 21.4 m/s | 7.8 m | 7.65 s | 0.17 m/s | 0.8 cm |
+| 457.2 m | Ballistic | 44.4 m/s | 57.2 m | 16.65 s | 0.17 m/s | 0.6 cm |
+| 711.2 m | Powered | 46.2 m/s | 122.9 m | 24.33 s | 0.17 m/s | 1.0 cm |
+| 862.1 m | Powered | 48.1 m/s | 133.9 m | 26.97 s | 0.17 m/s | 1.0 cm |
+| 1,050.9 m | Powered | 49.3 m/s | 137.3 m | 30.51 s | 0.17 m/s | 0.9 cm |
+| 1,052.1 m | Detour with impulse | 49.1 m/s | 141.3 m | 30.60 s | 0.17 m/s | 0.8 cm |
 
-Run `python tools/dev.py check` after [setup](../CONTRIBUTING.md). The offline tests compile production Lua, replay the controller with engine stubs and check the following cases.
+On the 1,050.9 m crossing, 118 steady cruise samples averaged 51.4° of forward pitch and 34.2% command per main engine. All four side commands were zero throughout those samples. The detour combined a virtual obstruction and an impulse about nine seconds after release. The controller recovered from a 0.48 m cross-track error.
 
-- Twelve reference arcs, seven vertical climbs and a sweep over five gravities, twelve distances, six elevation changes and eight headings. Of 2,880 inputs, 2,118 produced sampled trajectories and 762 were outside the solver envelope.
-- World limits, stepped sky, low ceilings, water, gear loss, failed assembly, rapid destination changes, stale timers and cancellation ownership.
-- Timeline updates at 20, 30, 60, 144 and 240 FPS, with stale and missing samples, diversions, faults and a second flight.
-- Pointer projection, map controls, button availability, registered font sizes, sequential preflight indicators, ten flight states and dismissal of the landing report.
-- Windscreen visibility, obstruction by the console or terrain, reacquisition and independent landing alignment through touchdown.
+A controlled experiment capped cruise at 1,640 SU/s for three crossings of about 1.05 km. The direct crossing, a lateral bypass and a crossing with a lateral, aft and upward impulse at nine seconds after release each lasted 33.51 s. All three reached `READY` with 0.17 m/s vertical speed at contact and a 1.0 cm offset. The direct flight averaged 41.9° of pitch and 28.6% command per main across 164 steady cruise samples, with zero side commands. After the impulse the lateral engines corrected the displacement and returned to idle.
 
-The game checks cover selected surfaces and disturbances. Newly moving obstacles, custom maps, player models and changed physics settings can produce other outcomes.
+For 155 site pairs, both the fixed cap and the range-dependent schedule produced clear paths. From release to terminal approach, the range-dependent plan saved over 0.01 s for 93 pairs. The other 62 differed by at most 0.01 s. Separate offline comparisons covered 1,680 combinations of distance, gravity, elevation change, headroom and starting heading. These comparisons measure reference duration only.
+
+## Recovery and fault handling
+
+Four uncrewed trials reached `READY` with 0.17 m/s vertical speed at contact.
+
+| Map | Intervention or route | Airborne time | Final offset |
+| --- | --- | ---: | ---: |
+| `gm_bigcity` | Street to roof with 75.5 m rise to apex | 9.67 s | 0.4 cm |
+| `gm_construct` | Cancel, restart and add a sideways impulse near the apex | 10.42 s | 0.5 cm |
+| `gm_construct` | Freeze a block on the roof in coast | 10.42 s | 1.0 cm |
+| `gm_construct` | Add downward, lateral and angular velocity while braking | 10.35 s | 1.4 cm |
+
+Cancellation preserved the route and the restart used a fresh trip number. Blocking the roof in coast moved the target by 144 SU (3.66 m) and produced **Adjusted landing site**. Blocking it during countdown held the craft on the ground for confirmation. Holding the stow timer past the departure deadline produced **Returned to launch** after settling.
+
+Removing a main thruster during liftoff triggered `FAULT`, displayed **THRUSTER LOST** and zeroed the surviving jets. Wiremod logged an invalid physics object warning during deliberate removal. This test ends at power cutoff and provides no evidence of a safe landing after engine loss.
+
+## Display and performance measurements
+
+- **Timing.** A 708.9 m flight on `gm_genesis` recorded its seven events at 0, 1.185, 6.795, 16.110, 16.755, 22.455 and 24.180 s. Cruise occupied about 336 pixels on the 872-pixel rail. The turn occupied about 23 pixels.
+- **Visibility.** Pilot-eye probes covered an unobstructed site, terrain occlusion, the sill, points behind, above and below the cabin, and return to visibility. Unoccupied camera captures also covered hatch travel, restart, the profile and final alignment.
+- **Cameras.** Seated checks on `gm_genesis` covered rest and powered cruise at 49.3° pitch. The nose image included the horizon, the engine image showed two lit bells and the side image showed the stowed leg. Client render probes varied pose, gear and thrust independently.
+- **Framing.** At 2560 × 1440, probes during braking and after landing found zero of 3,434 sampled points on the right display and housing inside the curved window outline. Automated framing checks cover 4:3, 16:10, 16:9, 21:9 and 32:9.
+- **Physics.** Series 2 measured the server callback with `SysTime()`. Across nine map visits the median per visit ranged from 0.052 to 0.114 ms and the 95th percentile from 0.105 to 0.221 ms. The longest callback took 8.51 ms. This includes countdown revalidation and excludes rendering, initial point selection and harness searches.
+- **Chart.** On `gm_construct` a fixed six-row batch peaked at 27.1 ms. A coarse preview with a time check between rows peaked at 10.9 ms and spread full refinement over more frames. Actual frame times depend on the hardware and map geometry.
+
+Custom physics settings, terrain, player models, moving obstacles and rendering workload can change these results. For a reproducible issue, follow the [reporting guidance](../CONTRIBUTING.md) and include the first unexpected state or display reading.

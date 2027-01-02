@@ -1,6 +1,10 @@
-# Development
+# Developing Vector One
 
-Keep the checkout outside the game directory. Use 64-bit Windows or Linux on x86-64, Python 3.11–3.14 with pip and venv, and Git. The addon itself has no Python dependency.
+[Play the addon](README.md) · [Architecture](docs/design.md) · [Guidance](docs/guidance.md) · [Cockpit](docs/cockpit.md) · [Validation](docs/testing.md)
+
+## Set up a checkout
+
+Keep the repository outside the game directory. Automatic setup supports x86-64 Windows and Linux. Use Git and Python 3.11–3.14 with pip and venv. On Linux, substitute `python3` for `python` if needed.
 
 ```sh
 git clone https://github.com/d521bb85/gmod-vector-one.git
@@ -9,33 +13,64 @@ python tools/dev.py setup
 python tools/dev.py check
 ```
 
-On Linux, use `python3` if needed. Setup downloads StyLua 2.7.0 and Luacheck 1.2.0 into `.tools/`, verifies the release files against SHA-256 digests and creates a project-local `.venv/` with Lupa 2.9. No global Lua installation is required.
+[tools/dev.py](tools/dev.py) downloads StyLua 2.7.0 and Luacheck 1.2.0, verifies their SHA-256 digests and places the executables in `.tools/`. It creates `.venv/` with Lupa 2.9 for Lua 5.1 tests. The script locates that environment itself. The game loads Lua directly and has no Python dependency.
 
-| Command | Result |
+## Make a change
+
+Start with the [module map](docs/design.md). Keep flight state, physics and request validation on the server. Keep view geometry, input and rendering on the client. A shared module can describe data or calculations needed by both realms. Register client files in [the entry point](lua/autorun/vector_one.lua) and check the load order in each realm.
+
+Use lowercase paths under `lua/`. Keep distances in Source units until the display or report boundary. State which position, reference frame and time origin a calculation uses. When changing a network field, update its writer, reader and tests together.
+
+```sh
+python tools/dev.py format
+python tools/dev.py check
+python tools/dev.py package
+```
+
+| Task | Result |
 | --- | --- |
-| `python tools/dev.py format` | Format production and test Lua with StyLua's syntax tree verification. |
-| `python tools/dev.py check` | Check formatting, lint against the Garry's Mod globals, compile Lua 5.1 chunks, run the tests and verify local documentation links. |
-| `python tools/dev.py package` | Write and read back `dist/vector_one.zip` with the addon manifest, Lua and MIT license. |
-| `python tools/dev.py install --game "<path-to-garrysmod>"` | Run checks, back up an existing installation under `dist/backups/` and copy changed files to `addons/vector_one/`. |
-| `python tools/dev.py watch --game "<path-to-garrysmod>"` | Repeat checked installation on edits until Ctrl+C. Changes flow from checkout to game only. |
+| `format` | Rewrites Lua in `lua/` and `tests/` with StyLua syntax tree verification. |
+| `check` | Checks formatting, runs Luacheck with [the game globals](.luacheckrc), compiles Lua, validates module paths, runs the [test suite](tests/run.lua) and resolves local documentation links. |
+| `package` | Creates `dist/vector_one.zip`, tests archive integrity and checks each file against the checkout. Run `check` separately. |
 
-Use the inner `garrysmod` directory that contains `addons`. The installer refuses links and unrecognized files in the destination. Keep one installed copy. Reload the map after adding modules or changing startup logic. Avoid refreshing a live controller during flight.
+[GitHub Actions](.github/workflows/ci.yml) runs setup, checks and packaging on Ubuntu for pushes and pull requests. The job also checks for changes to tracked files. The [in-game procedure](docs/testing.md) covers Source physics, Wiremod and rendering.
 
-## Checks before a pull request
+## Test in Garry's Mod
 
-1. Run `format`, `check` and `package`. GitHub Actions also checks pushes and pull requests on Linux.
-2. Run a single-player Sandbox session with Wiremod enabled. Try `gm_construct`, the low ground on `gm_flatgrass`, and a Workshop map with uneven terrain. Spawn with `!v1`, board with **E**, select a level site and launch. Try a short hop, a turn close to 180 degrees and a change of elevation.
-3. Check that the gear retracts before pitch-over and that the vehicle takes off without a hover. Verify the markers advance through touchdown once and a second launch resets them.
-4. Check the hatch from the side. Reverse the motion halfway through travel. Look for intersections at the seal, handle and rear jet fairing. Use Left Alt to inspect the footwell. Inspect the left wall mount and check the bezel alignment. Try zoom, centering and right-click panning. Select a site near each edge of the chart. Test Cancel, rapid clicks and a second countdown. Check that the three indicators clear and then complete in order. Verify that the arm retracts during liftoff and returns for the report. Try Next Flight and inspect the new terrain chart.
-5. Test an obstructed destination and a course disturbance. Check the site marker, recovery message and timeline. Verify the marker disappears behind a roof, below the sill and outside the view. Check the console still shows the landing offset. Block the site during countdown and verify that the launch stops. Repeat in coast and check the new touchdown point. Look away from the screen and back while the craft is recovering.
-6. Exit and use `vone_remove`. Check that the seat, invisible physics parts, jets and foot plates disappear. Test map cleanup.
+Enable [Wiremod](https://steamcommunity.com/sharedfiles/filedetails/?id=160250458) and use one installed copy of Vector One. Set `--game` to the inner `garrysmod` directory containing `addons/`. Replace the example path with the location of your Steam library.
 
-For diagnostics set `vone_log 1` in the console. Flight events go to `garrysmod/data/vectorone/flight.txt`. Set `vone_log 0` to stop recording. Leave logs, captures, game files and generated packages out of commits.
+```sh
+python tools/dev.py install --game "D:/SteamLibrary/steamapps/common/GarrysMod/garrysmod"
+```
 
-The [Lua tests](tests/run.lua) substitute a flat map and small engine stubs. They exercise startup, assembly rollback, planning, countdown checks, map bounds, terrain queries, ceiling limits and the trajectory solver. [Timeline tests](tests/timeline.lua) cover five frame rates, stale samples, missing updates, skipped events, faults and consecutive launches. [Cockpit tests](tests/cockpit.lua) run the client input and drawing hooks with a simulated camera. [In-game testing](docs/testing.md) covers what these stubs cannot reproduce, including constraint compliance, Wiremod thrust, live rendering and moving obstacles.
+The installer checks the code and confirms that the payload stayed unchanged during the checks. It compares bytes against `addons/vector_one/`. If an update is needed, it saves the existing installation under `dist/backups/`, replaces changed files through temporary files and verifies the result. Transfers run from the checkout to the game.
 
-## Release
+For repeated local edits, run the watcher and stop it with **Ctrl+C**.
 
-Build from a clean, passing commit. Test the extracted ZIP and verify that `vector_one/lua/autorun/vector_one.lua` is present. Tag the commit with a semantic version and attach `dist/vector_one.zip` to the corresponding GitHub release. The README uses that exact asset name.
+```sh
+python tools/dev.py watch --game "D:/SteamLibrary/steamapps/common/GarrysMod/garrysmod"
+```
 
-See [Facepunch's addon layout](https://wiki.facepunch.com/gmod/Workshop_Addon_Creation) and the [Wiremod source](https://github.com/wiremod/wire) for engine integration details.
+The watcher polls the addon payload every second. A failed check leaves the installation untouched and the watcher waits for another payload edit. Documentation and test-only edits require a direct `check`. Make controller changes with the vehicle parked. Reload the map after changes to module registration or startup.
+
+| Symptom | Check |
+| --- | --- |
+| Setup cannot install Lupa | Check platform, Python version, pip, venv and binary wheel availability. |
+| Installer rejects a directory | Verify the inner game path and keep the checkout separate. Inspect links and unrecognized files in the destination. Preserve local changes outside it before retrying. |
+| Spawn command is unavailable | Check single-player Sandbox, the entry-point path, Wiremod, duplicate copies and Lua errors at map load. |
+| The controller refuses a site | Check the [pilot messages](docs/pilot.md), ground footprint, headroom and the first rejected stage in the [guidance process](docs/guidance.md). |
+
+## Prepare a contribution
+
+- Describe the behavior and how to reproduce it. Include a focused regression test for changes to the controller, telemetry or input.
+- For a flight issue, give the map, starting pose, selected site, gravity, intervention and expected result. Distinguish a rejected plan, a reference replay and a physical flight. For a display issue, include the viewport size and flight phase.
+- Run the commands above and the applicable [game checks](docs/testing.md). List what was exercised and any remaining limits. Update the guide for the affected behavior.
+- Keep generated packages, tools, backups, logs, raw captures and game files out of commits. Store documentation images in `docs/images/` and use relative links.
+
+## Package a release
+
+Build from a clean commit with passing checks. The ZIP contains `vector_one/` with `addon.json`, `LICENSE` and the Lua tree. Test extraction into a separate addons directory and verify `vector_one/lua/autorun/vector_one.lua`. Smoke-test that installation in single-player Sandbox with Wiremod.
+
+For a public release, tag the tested commit with a semantic version and attach `dist/vector_one.zip` to the matching GitHub release. The [installation link](README.md) expects that asset name. Pushing a branch runs CI without publishing a release.
+
+See the [Garry's Mod addon layout](https://wiki.facepunch.com/gmod/Workshop_Addon_Creation) and [Wiremod implementation](https://github.com/wiremod/wire) for engine integration.

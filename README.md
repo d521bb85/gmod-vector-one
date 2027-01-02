@@ -1,32 +1,45 @@
 # Vector One
 
-A single-seat ballistic lander for Garry's Mod. Choose a point on the terrain, confirm the route and fly. Eight Wiremod thrusters handle liftoff, steering, the flip and a powered vertical landing.
+Vector One is a single-seat autonomous lander for **Garry's Mod, single-player Sandbox**. Pick a point on the terrain, review the landing site and press **Launch**. The capsule turns toward the destination, flies the route and lands upright on four folding legs.
 
-![Vector One with its landing gear extended on gm_construct](docs/images/lander.jpg)
+![Vector One standing on its landing legs](docs/images/lander.jpg)
 
 ## Install
 
-1. Enable [Wiremod](https://steamcommunity.com/sharedfiles/filedetails/?id=160250458).
-2. Extract [vector_one.zip](https://github.com/d521bb85/gmod-vector-one/releases/latest/download/vector_one.zip) into `garrysmod/addons/`. Check for `addons/vector_one/lua/autorun/vector_one.lua`.
-3. Start **single-player Sandbox** on a map with dry, level ground and open sky. Type `!v1` in chat, approach the capsule and press **E** to board.
+Enable [Wiremod](https://steamcommunity.com/sharedfiles/filedetails/?id=160250458). It supplies the eight thrusters. The cabin, flight computer, instruments and cameras come with Vector One.
 
-## Fly
+Choose one installation method.
 
-| Control | Action |
+| Build | Installation |
 | --- | --- |
-| Left click on the terrain | Request a landing point. White marks the accepted site. An amber target shows the original request when the computer finds a nearby alternative. |
-| Right click on the terrain | Center the chart on the pointer. |
-| **+** / **−** / crosshair | Zoom or center on the selected site. With no selection, center on the vehicle. |
-| **Launch** | Confirm the white marker. The server checks clearance again at the end of the three-second countdown. |
-| **Cancel** | Stop the countdown and return to the selected route. |
-| **Left Alt** + mouse | Look around the cabin. Release to use the console. |
-| **Next Flight** | Close the landing report and plan another flight. |
-| **E** after landing | Exit. Use `!v1` to replace the vehicle or `vone_remove` in the console to remove it. |
+| [Source from this branch](https://github.com/d521bb85/gmod-vector-one/archive/refs/heads/main.zip) | Extract the archive. Create `garrysmod/addons/vector_one/` and copy `lua/`, `addon.json` and `LICENSE` from the extracted project into it. |
+| [Packaged release](https://github.com/d521bb85/gmod-vector-one/releases/latest/download/vector_one.zip) | Extract `vector_one.zip` into `garrysmod/addons/`. The archive includes the `vector_one` folder. Features depend on the release tag. |
 
-![Cockpit view with the flight profile and windscreen instruments](docs/images/cockpit.jpg)
+Keep a single copy. Check that `garrysmod/addons/vector_one/lua/autorun/vector_one.lua` exists. Start a single-player Sandbox session or reload the map.
 
-The autopilot flies the entire route. The windscreen marks the destination only while it is in sight. During approach the console switches to a top-down view of the landing error, including when the site is directly below you. The target can move if the original spot becomes blocked.
+## First flight
 
-For **Site changed**, check the white marker and confirm again. For **Low ceiling**, go outside and use `!v1`. For **No clear arc**, try a closer point or another direction. The planner needs room for one continuous arc. A hardware fault can cut power.
+1. Stand on open, level ground and face the area where you want the capsule. Type `!v1` in chat or run `vone_spawn` in the console.
+2. Walk up to the cabin, look at it and press **E**.
+3. On the left screen, drag to pan and use the wheel to zoom. Click a dry, level destination. The **white ring** marks where the autopilot plans to land. An amber mark shows a displaced request.
+4. Press **Launch**. You can **Cancel** during the three-second countdown. After liftoff the computer controls the entire flight.
+5. Wait for **Landed**. Press **Next Flight** to plan another trip or **E** to leave. Run `vone_remove` from outside to remove the parked craft.
 
-[How it works](docs/design.md) · [Flight tests](docs/testing.md) · [Development](CONTRIBUTING.md) · [MIT license](LICENSE)
+![Pilot view during braking with the flight profile on the left and three live cameras on the right](docs/images/cockpit-cameras.png)
+
+The windscreen shows flight instruments. The right display looks along the nose, down past the engines and out over the starboard landing leg. Hold **Left Alt** and move the mouse to look around.
+
+The lander surveys the active map. It needs room to climb, a clear route and a footprint large enough for all four feet. It can select a nearby site or decline the flight. No landing pad or map configuration is required.
+
+## Guides
+
+| If you want to… | Read |
+| --- | --- |
+| Use the instruments, interpret warnings or retry a flight | [Pilot guide](docs/pilot.md) |
+| Trace a request from the cockpit to the physics simulation | [System architecture](docs/design.md) |
+| Understand trajectories, thrust, recovery and touchdown | [Flight guidance](docs/guidance.md) |
+| Work on the map, telemetry, cameras and cabin | [Cockpit and rendering](docs/cockpit.md) |
+| Reproduce checks or interpret flight data | [Validation](docs/testing.md) |
+| Build, install or contribute code | [Development](CONTRIBUTING.md) |
+
+[MIT license](LICENSE)
