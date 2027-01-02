@@ -28,6 +28,8 @@ The terrain chart is north-up. The arrow shows the capsule's position and headin
 
 Panning can move one or both markers off the display. The part of the route that crosses the chart stays visible. Zoom out to see both endpoints. A curved line means the planned path passes to one side of an obstruction.
 
+Choose a dry, continuous slope of up to 12°. The computer checks the space around each foot and the overhead clearance. A ledge, a step or a hole can make a shallow site unsuitable. On a direct selection the footer gives the slope when it reaches 1°. On a displaced selection it shows **Shift** instead.
+
 The chart picks a surface from above. At a bridge, roof or stacked roadway, the same point can cover several levels. You cannot choose a floor by height. Try a nearby exposed surface if the computer picks the wrong level.
 
 ## Confirm and launch
@@ -46,11 +48,24 @@ The capsule lifts vertically while turning and retracting its gear. The display 
 | **GROUND** and **V/S** | Horizontal speed and signed vertical speed. Negative vertical speed indicates descent. |
 | Heading, pitch and roll | Compass direction and attitude. The heading is measured clockwise from north. |
 | Windscreen target | Line of sight to the accepted point. The marker disappears outside the glass, behind an obstruction or under the vehicle. |
+| **MAIN** | Four bells seen from above, with the nose up. A filled amber circle means forward thrust, a dash means a reverse pulse for attitude control and a dark ring means idle. |
+| **RCS** | The reaction control system has four reversible thrusters. Cyan sectors show the active exhaust ports. The capsule pushes in the opposite direction. |
 | **NOSE** | The view along the capsule's upward axis. An upright vehicle usually sees sky. |
 | **ENGINES** | Ground and exhaust past the main nozzles. The plume responds to thrust. |
 | **STARBOARD** | The right side of the capsule, the horizon and the landing leg. |
 
-On approach, the left side of the console changes to **Alignment**. The center is the target and the moving arrow is the capsule. The blue line shows horizontal motion relative to the cabin. **Offset** is horizontal distance to the target, **Sink Rate** is downward speed and **Drift** is horizontal speed. **Down 4 / 4** requires all four contact plates and full visual deployment.
+On approach, the left side of the console changes to **Alignment**. The center is the target and the moving arrow is the capsule. The blue line shows horizontal motion relative to the cabin. **Offset** is horizontal distance to the target, **Sink Rate** is downward speed and **Drift** is horizontal speed. **Slope** is the grade under the vehicle at the accepted site.
+
+The four **Leg Trim** gauges follow the feet as seen from above, with the nose direction at the top. A positive value means the foot extends farther down. A negative value means it retracts. Each circle fills when its shoe reaches the ground. **Contact 4 / 4** means all four are within contact tolerance. Wait for the flight report before leaving.
+
+| Slope | Approach |
+| --- | --- |
+| 0–3° | Standard descent with individual shoe adjustment. |
+| Above 3° through 7° | **Leveling** slows the descent and checks alignment. |
+| Above 7° through 12° | **Precision** uses a gentler descent and tighter terrain tolerances. |
+| Above 12° | The computer searches nearby for a suitable alternative. |
+
+![Approach to an 11.9 degree slope with one active maneuvering outlet](images/slope-instruments.png)
 
 ## Respond to a message
 
@@ -59,6 +74,7 @@ On approach, the left side of the console changes to **Alignment**. The center i
 | **Plotting route** | Wait for the latest selection. A rapid series of clicks leaves the last point queued. |
 | **Outside map limits** or **Pick a more distant site** | Choose a point inside the map, at least 4.1 m away horizontally. |
 | **Water at target**, **Slope too steep**, **Uneven ground** or **No solid ground** | Choose a larger dry area with less variation in height. |
+| **Footing unsafe** or **Gear travel limit** | Move the target away from edges or pick a more uniform slope. |
 | **Site obstructed**, **Approach blocked** or **No safe landing site** | Move away from walls, props, ledges or cover. The whole approach and footprint need clearance. |
 | **Low ceiling** or **Liftoff blocked** | Clear the space above the capsule or summon it outdoors. |
 | **No clear arc** | Try a point on the near side of the obstacle or a launch site with more headroom. The route search has limits on time, curvature and clearance. |

@@ -23,7 +23,7 @@ The console eases between positions over 0.72 s. With the seat empty, the arm pa
 
 ![Central console in planning position with the terrain chart on the left and live cameras on the right](images/navigation.png)
 
-The hatch moves outward by 4.1 SU to clear the seal, then slides around the shell through 54° on two rails. Four telescoping links connect the rigid panel to the rails. Full travel takes 0.74 s. Reversing the motion retraces the same path. Each leg follows the deployment fraction, with linked struts and a rotating foot. A fitted contact plate supplies its physical position.
+The hatch moves outward by 4.1 SU to clear the seal, then slides around the shell through 54° on two rails. Four telescoping links connect the rigid panel to the rails. Full travel takes 0.74 s. Reversing the motion retraces the same path. Each leg follows the deployment fraction, with linked struts and a rotating foot. On deployment the rail extends through the collar toward its individual trim setting. Once the contact plate is fitted, the rendered hinge and sole follow its actual position and rotation. The last trim blends out during folding.
 
 ## From the mouse to world coordinates
 
@@ -67,20 +67,28 @@ The server publishes readings on the root entity every 80 ms. The client also re
 
 | View | Data and behavior |
 | --- | --- |
-| Terrain | `v1_wanted` is the request, `v1_goal` is the accepted destination and `v1_planned` authorizes the route. The footer shows range, displacement or the rejection reason. |
+| Terrain | `v1_wanted` is the request, `v1_goal` is the accepted destination and `v1_planned` authorizes the route. The footer shows range, slope from 1° up, or the rejection reason. An adjusted site gives displacement priority over slope. |
 | Countdown | `v1_count` drives the central clock. `v1_time` schedules the checks. **Cancel** sends the active trip number. |
 | Profile | `v1_start`, `v1_peak`, `v1_chart` and the live body position place the ship against the reference. `v1_powered` selects the stage names. `v1_trim` indicates course correction. |
-| Alignment | `CAPTURE`, `LAND` and `SETTLE` show horizontal error and velocity in cabin axes, sink rate and gear state. Full deployment and four valid plate entities are required for **Down 4 / 4**. |
+| Alignment | `CAPTURE`, `LAND` and `SETTLE` show horizontal error and velocity in cabin axes, sink rate and gear state. The four gauges show signed vertical trim in centimeters. A filled ring means the corresponding physical shoe is within ground contact tolerance. The counter shows the number of supported shoes. |
 | Fault | The panel shows the interruption reason and holds progress. |
 | Report | `v1_report` identifies a completed trip. **Next Flight** dismisses that result locally and reveals the chart. A launch still requires a destination. |
 
 During countdown, the checks become eligible at 0.55, 1.45 and 2.35 s. The first requires a closed hatch, the second a chosen site with profile data, and the third eight jets and deployed gear. Each check waits for the preceding check to pass. The server independently rechecks launch conditions and the route at expiry.
 
+### Engine activity
+
+![Ascent with all four main engines firing and a set of opposing RCS pulses](images/engine-status.png)
+
+The flight header uses a top view with the nose up. **MAIN** places the bells at front left, rear left, rear right and front right in channel order. A filled amber disc shows positive thrust. An amber dash denotes reverse thrust during attitude control. An empty ring is idle. The eight sectors of **RCS** identify the active exhaust outlets of the four reversible maneuvering jets. The arrow marks the nose.
+
+The server samples the commands sent to Wiremod, after deadband and saturation. Each pair of bits in `v1_firing` describes one channel, starting at the least significant bits. Zero is idle, one is positive and two is negative. A main engine reports its current command or, if idle, its strongest pulse since the previous sample. Maneuvering jets report the strongest signed command in that interval, matching the exterior gas effects. A short pulse can therefore stay visible for one sample. The indicators show which thrusters received a command. Countdown, ready and fault states clear the signals.
+
 ### Profile and landing sight
 
 [flightdata.lua](../lua/vectorone/flightdata.lua) samples a reference once per fit. It encodes 33 pairs in 165 digits. Two digits encode normalized progress along the direct ground track (0–99). Three encode altitude from the lower endpoint to the peak (0–999). Sample indices 0, 16, 26 and 32 retain release, apex, braking and the end of the reference. Decoding validates length and digits and caches the result.
 
-Solid and dashed strokes distinguish elapsed and remaining path. The ship symbol uses measured position and inclination. The time estimate combines the remaining reference duration with a 1.72 s landing allowance. Under terminal control it uses the longer of a height-based descent estimate and the horizontal range divided by 240 SU/s. The plot is a side view, so a lateral detour also needs the plan view to show its shape. On final approach the sight centers on the active site, including a diversion. It remains usable when the target passes below the windscreen.
+Solid and dashed strokes distinguish elapsed and remaining path. The ship symbol uses measured position and inclination. The time estimate combines the remaining reference duration with a landing allowance of 1.72–2.50 s based on the surveyed slope. Under terminal control it uses the longer of a height-based descent estimate and the horizontal range divided by 240 SU/s. The plot is a side view, so a lateral detour also needs the plan view to show its shape. On final approach the sight centers on the active site, including a diversion. It remains usable when the target passes below the windscreen.
 
 ### Time-scaled progress
 
@@ -94,7 +102,7 @@ Solid and dashed strokes distinguish elapsed and remaining path. The ship symbol
 | Flip / Turn | Release + turn start | `FLIP` |
 | Braking | Release + brake start | `BRAKE` |
 | Approach | Release + reference duration | `CAPTURE` or `LAND` |
-| Touchdown | Approach + 1.72 s | First `SETTLE` |
+| Touchdown | Approach + 1.72, 2.02 or 2.50 s by slope | First `SETTLE` |
 
 Each transition records the actual airborne time once. A late release shifts the remaining estimates. Early capture collapses skipped intervals. The predicted finish stays ahead of elapsed time until contact. An interval lasting `d` seconds in a flight of duration `T` receives `872 × d / T` pixels. Captions alternate between two rows and move apart independently of the event marks.
 
@@ -136,6 +144,8 @@ The combiner shows altitude above ground, ground speed, vertical speed, compass 
 Only the local pilot requests captures. The scheduler rotates through lenses, with at most one extra world render per frame. The aggregate target is 36 captures/s in `READY` and 90 otherwise, or about 12 and 30 updates/s per lens when the frame rate permits. Opening the game menu pauses captures. Leaving the seat stops them. A fresh session clears the ready flags to prevent stale views.
 
 Each [render.RenderView](https://wiki.facepunch.com/gmod/render.RenderView) call suppresses the HUD, viewmodel, monitors and post-processing. A guard prevents recursion through the cockpit and chart passes. A protected call restores the render target and clears the guard on failure.
+
+The server sends the accepted terrain angle in `v1_slope` and the four vertical offsets in `v1_leg1` through `v1_leg4` (SU, positive upward). The display reverses the sign to show positive extension. The low four bits of `v1_contacts` run from front left to rear left, rear right and front right. These measurements update independently of the visual fold animation.
 
 The server rounds main levels (`v1_main1` through `v1_main4`) and signed lateral levels (`v1_rcs5` through `v1_rcs8`) to steps of 1/256. Only positive main commands produce a hot plume. The sign of a lateral command selects one of two outlets. The server preserves the strongest steering pulse between samples so short gas jets remain visible. Meshes, light, glass, shadows and plume effects have no authority over the physics.
 

@@ -243,6 +243,7 @@ local world = {
     end,
 }
 env.SERVER = true
+env.ErrorNoHalt = error
 env.Color = noop
 env.game = {
     SinglePlayer = yes,
@@ -318,6 +319,7 @@ env.util = {
 env.IsValid = function(item)
     return item ~= nil and not item.removed
 end
+dofile("tests/engines.lua")(env, data)
 env.scripted_ents = { GetStored = yes }
 local partial = {
     SetModel = noop,
@@ -499,6 +501,26 @@ roof, stepped = 4000, true
 assert(addon.plan(c, goal), "lower sky sector")
 stepped = false
 dofile("tests/planner.lua")(env, traj, addon, c, vec, close)
+dofile("tests/landinggear.lua")(env, loadIn, vec, close, callbacks["VOne.Physics"])
+do
+    local cast = env.util.TraceLine
+    local angle = 10
+    env.util.TraceLine = function(t)
+        local hit = cast(t)
+        if not hit.HitSky then
+            local rise = math.tan(math.rad(angle))
+            hit.HitPos.z = ground + (hit.HitPos.x - goal.x) * rise
+            hit.HitNormal = vec(-rise, 0, 1):GetNormalized()
+        end
+        return hit
+    end
+    assert(addon.plan(c, goal) and c.shift == 0)
+    close(c.targetStance.slope, 10)
+    assert(c.targetStance[1].dz > 0 and c.targetStance[2].dz < 0)
+    angle = 13
+    assert(not addon.plan(c, goal) and not c.targetStance and not c.planned)
+    env.util.TraceLine = cast
+end
 water = true
 assert(not addon.spawnSite(c, zero, vec(1, 0, 0)) and not addon.plan(c, goal))
 print("Map bounds, elevated floors, deep valleys, stepped sky, water and headroom passed.")

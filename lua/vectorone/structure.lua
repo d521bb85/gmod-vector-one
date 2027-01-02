@@ -972,8 +972,10 @@ local function contacts(b)
     contactShadow(b:GetPos() - Z * 48.25, 85, 118, 149)
     if (b.v1gear or 0) > 0.995 then
         for i = 0, 3 do
-            local r = radial(math.rad(i * 90 + 45))
-            contactShadow(b:LocalToWorld(r * b:GetNWFloat("v1_span", 98) - Z * 48.25), 17.5, 13, 189)
+            local plate = b:GetNWEntity("v1_pad" .. (i + 1))
+            if IsValid(plate) then
+                contactShadow(plate:GetPos(), 17.5, 13, 189)
+            end
         end
     end
 end
@@ -1155,7 +1157,14 @@ local function leg(b, parts, i, extension)
     local folded = 1 - extension
     local hub = r * (63.8 - 0.5 * folded) + Z * (-0.85 + 6 * folded)
     local reach = b:GetNWFloat("v1_span", 98) - 63.8
-    local drop = 44.2
+    -- Hold the last actual stroke during retraction. The next terrain
+    -- solution is applied progressively as the gear unfolds for landing.
+    local trim = b.v1trim or {}
+    b.v1trim = trim
+    if b:GetNWBool("v1_down") then
+        trim[i] = b:GetNWFloat("v1_leg" .. i, 0)
+    end
+    local drop = 44.2 - (trim[i] or 0) * extension
     -- Swing outward first, then telescope along the slope of the cabin.
     -- Cant each stowed shoe away from the perimeter of the windscreen.
     local yaw = az + (i % 2 == 1 and 1 or -1) * 5 * folded
@@ -1171,7 +1180,7 @@ local function leg(b, parts, i, extension)
     if extension > 0.999 and IsValid(pad) then
         local padAngle = b:WorldToLocalAngles(pad:GetAngles())
         local anchor = b:WorldToLocal(pad:GetPos()) + padAngle:Up() * 3.2
-        if anchor:DistToSqr(foot) < 36 then
+        if anchor:DistToSqr(foot) < 38 ^ 2 then
             foot, contact = anchor, padAngle
         end
     end
@@ -1185,7 +1194,12 @@ local function leg(b, parts, i, extension)
     end
     local base = r * (49.6 + 5 * folded) + Z * (-6.8 + 10.1 * folded)
     rod(b, parts.socket, base, hub, 5.27, 5.42)
-    rod(b, parts.rail, hub, foot, 2.31, 2.91)
+    -- The outer tube stays on the shoulder. The inner rail travels
+    -- through the collar to the articulated foot.
+    local collar = hub + axis * math.min(34, (foot - hub):Length() - 7)
+    rod(b, parts.rail, hub, collar, 2.52, 3.06)
+    rod(b, parts.shaft, collar, foot, 1.92)
+    rod(b, parts.cylinder, collar - axis * 1.25, collar + axis * 1.25, 3.14)
     pivot(hub, 3.53, 5.63)
     pivot(hub, 2.65, 6.08, true)
     pivot(foot, 2.33, 3.15)

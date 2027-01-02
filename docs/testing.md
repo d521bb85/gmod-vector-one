@@ -20,6 +20,8 @@ Run `python tools/dev.py check` after [setup](../CONTRIBUTING.md). The [test dri
 | Suite | Coverage |
 | --- | --- |
 | [Controller and trajectory](../tests/run.lua) | Startup, assembly rollback, component loss, world limits, sky and ceiling changes, water, site validation, queued clicks, stale timers and countdown ownership. Twelve reference arcs, seven vertical climbs and a 2,880-case parameter sweep. |
+| [Engine activity](../tests/engines.lua) | All 6,561 combinations of positive, negative and idle commands across eight jets. Checks missed pulses, cutoff, missing entities and consistency with exhaust signals. The cockpit tests verify all four bell positions and eight exhaust directions. |
+| [Landing gear](../tests/landinggear.lua) | 1,296 combinations of terrain angle, grade direction and heading. Gaps, steps, sole corners, leg travel, all 16 support patterns, engine cutoff and stability under full load. |
 | [Planner](../tests/planner.lua) | Reference position, velocity, acceleration and attitude. Delayed departure, ranking, powered cruise, speed limits, drag, braking and detours. Basin, ridge, left and right bypass, obstructed approach and closed corridor. |
 | [Timeline](../tests/timeline.lua) | Event times, cursor and gate order at 20, 30, 60, 144 and 240 FPS. Late release, new fit, skipped stages, extended approach, bounce, delayed or missing telemetry, fault and repeat launch. |
 | [Cockpit](../tests/cockpit.lua) | Angled projection, button hit areas, input interruption, drag thresholds, anchored zoom, cache reuse, clipped paths, display modes, font sizes, preflight order, captions, sight lines and report dismissal. |
@@ -27,6 +29,24 @@ Run `python tools/dev.py check` after [setup](../CONTRIBUTING.md). The [test dri
 | [Cameras](../tests/cameras.lua) | Body-relative camera poses, view order, capture budget at 20, 60, 144 and 240 FPS, nested renders, an empty seat, reboarding and capture failure. |
 
 The trajectory sweep spans five gravities, twelve distances, six changes in elevation and eight headings. Of 2,880 inputs, 2,118 yield sampled trajectories and 762 fall outside the solver envelope. The planner suite also checks 60 reference cases. Rejecting an infeasible input is an expected result.
+
+## Adaptive gear on gm_boreas
+
+The [slope trials](boreas-slopes.csv) cover 11 uncrewed flights in single-player Sandbox with Wiremod at a 15 ms physics tick. Two sequences of five and three flights used the same assembly within each sequence. This exercised retraction and repeat launch from sloping terrain. Three separate tests applied a velocity change of 47 SU/s along world X and 140 SU/s upward to the body 0.33 s after first contact. Each of those three trials recorded two touchdown events.
+
+| Case | Flights | Accepted grades | Final horizontal error |
+| --- | ---: | --- | --- |
+| Standard approaches and repeat launches | 8 | 0.13°–11.93° | 0.3–1.5 cm |
+| Rebound on sloping terrain | 2 | 8.11° and 11.93° | 0.4 and 0.5 cm |
+| Rebound on nearly level terrain | 1 | 0.13° | 8.5 cm |
+
+All 11 reached `READY`. Two requests moved by 36 and 72 SU during site selection. The error column measures distance to the accepted site. The harness measured tilt, support and drift again 1.3 seconds after the report. All four shoes remained supported in every case. The largest measured final tilt was 0.138°. These trials sample specific sites on the map.
+
+![In-game replay of the fourth landing in the first sequence on a 7.6 degree slope](images/boreas-landing.png)
+
+## Engine activity on gm_boreas
+
+A separate three-flight sequence replayed the first three routes from the slope trials. A test harness sampled the same telemetry writer as the flight controller, comparing the signed states of all eight channels with their Wire commands at 463 sampling instants. All samples matched. The second flight received an additional velocity of (120, 12, 24) SU/s in world coordinates during coast. All three flights settled and reached `READY`. The console captures in the [pilot guide](pilot.md) and [cockpit guide](cockpit.md) use the in-game display renderer with recorded telemetry from the first flight.
 
 ## In-game test procedure
 

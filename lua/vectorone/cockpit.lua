@@ -661,6 +661,8 @@ local function mapControls(b, goal, plotted)
         if adjusted then
             local shift = (goal - b:GetNWVector("v1_wanted", goal)):Length2D()
             details = details .. "     Shift   " .. one(0.0254 * shift) .. " m"
+        elseif b:GetNWFloat("v1_slope") >= 1 then
+            details = details .. "     Slope   " .. one(b:GetNWFloat("v1_slope")) .. "°"
         end
         text(
             status == "SITE CHANGED" and "Site changed. Confirm" or details,
@@ -1038,6 +1040,53 @@ local phaseName = {
     SETTLE = "TOUCHDOWN",
     FAULT = "FLIGHT FAULT",
 }
+-- Top view, nose up. Bell and outlet order matches the hull in structure.lua.
+local ports = {}
+local function arcPoint(a, radius)
+    return { x = 768 + radius * math.cos(a), y = 39 + radius * math.sin(a) }
+end
+-- Clockwise from the nose. A positive command exhausts opposite to
+-- the thrust axis. Build the eight vent arcs once, outside the draw loop.
+for i, channel in ipairs({ -6, 7, 8, 6, 5, -8, -7, -5 }) do
+    local segments = {}
+    local first = (i - 1) * 45 + 4.5 - 90
+    for j = 0, 5 do
+        local a, b = math.rad(first + j * 6), math.rad(first + (j + 1) * 6)
+        segments[j + 1] = { arcPoint(a, 18), arcPoint(a, 29), arcPoint(b, 29), arcPoint(b, 18) }
+    end
+    ports[i] = { channel = math.abs(channel), sign = channel > 0 and 1 or -1, segments = segments }
+end
+local litBell = Color(255, 215, 146)
+local litPort = Color(111, 227, 255)
+local coldPort = Color(50, 66, 79)
+local function engines(b, phase)
+    local firing = phase == "FAULT" and 0 or b:GetNWInt("v1_firing", 0)
+    box(478, 17, 1, 44, hair)
+    text("MAIN", 22, 504, 39, muted)
+    for i = 1, 4 do
+        local x = 608 + (i < 3 and -14 or 14)
+        local y = 39 + ((i == 1 or i == 4) and -14 or 14)
+        local sign = flightData.direction(firing, i)
+        circ(x, y, 10, sign == 0 and dim or litBell, 2)
+        if sign > 0 then
+            dot(x, y, 8, litBell)
+        elseif sign < 0 then
+            box(x - 6, y - 2, 12, 4, litBell)
+        end
+    end
+    text("RCS", 22, 675, 39, muted)
+    draw.NoTexture()
+    for _, port in ipairs(ports) do
+        local hot = flightData.direction(firing, port.channel) == port.sign
+        surface.SetDrawColor(hot and litPort or coldPort)
+        for _, piece in ipairs(port.segments) do
+            surface.DrawPoly(piece)
+        end
+    end
+    arrow(768, 39, 0, 0.51, ice)
+    box(829, 17, 1, 44, hair)
+end
+
 local function header(b, phase, s)
     local healthy = phase ~= "FAULT" and b:GetNWInt("v1_jets") == 8
     local notice = warningText(b)
@@ -1047,8 +1096,9 @@ local function header(b, phase, s)
         or phase
     label(title, 36, 39, 0, healthy and blue or red)
     if notice and healthy then
-        text(notice, 24, 504, 39, orange, 1)
+        text(notice, 21, 454, 39, orange, 2)
     end
+    engines(b, phase)
     local elapsed = s.seconds or 0
     text(fmt("T+ %02d:%02d", math.floor(elapsed / 60), elapsed % 60), 28, 972, 39, white, 2)
     box(0, 78, C.w, 1, hair)
@@ -1152,6 +1202,35 @@ local function offset(b, goal)
     local yaw = Angle(0, b:GetAngles().y, 0)
     return p:Dot(yaw:Right()), -p:Dot(yaw:Forward()), p:Length2D()
 end
+-- Port is positive local Y. The four gauges surround the top view
+-- in physical order. Positive travel extends a shoe below its neutral height.
+local function shoeGauges(b)
+    local mask = b:GetNWInt("v1_contacts", 0)
+    local count = 0
+    for i = 1, 4 do
+        local port = i <= 2
+        local x = port and 91 or 520
+        local y = (i == 1 or i == 4) and 163 or 320
+        local active = math.floor(mask / 2 ^ (i - 1)) % 2 == 1
+        if active then
+            count = count + 1
+        end
+        local dz = -b:GetNWFloat("v1_leg" .. i, 0)
+        local travel = math.Round(dz * 2.54)
+        local col = active and ice or muted
+        local sx = x + (port and 56 or -56)
+        box(sx - 1, y - 28, 3, 56, dim)
+        box(sx - 6, y - 2, 13, 3, muted)
+        local marker = y + clamp(dz * 0.91, -27, 27)
+        box(sx - 7, marker - 2, 15, 5, active and ice or white)
+        circ(x, y - 11, 9, col, 2)
+        if active then
+            dot(x, y - 11, 6, ice)
+        end
+        text(travel == 0 and "0 cm" or fmt("%+d cm", travel), 22, x, y + 18, col, 1)
+    end
+    return count
+end
 local function landing(b, goal)
     local x, y, r = 317, 243, 125
     local u, v, d = offset(b, goal)
@@ -1174,8 +1253,12 @@ local function landing(b, goal)
     local lead = math.min(0.35 * scale, 57 / math.max(1, vel:Length2D()))
     stroke(px, py, px + vel:Dot(yaw:Right()) * lead, py - vel:Dot(yaw:Forward()) * lead, 3, blue)
     vessel(px, py, 0)
-    text("ALIGNMENT", 20, 28, 115, muted)
-    text("TOP VIEW", 20, 28, 373, muted)
+    text("ALIGNMENT", 20, 28, 109, muted)
+    text("LEG TRIM", 20, 558, 109, muted, 2)
+    local contacts = shoeGauges(b)
+    local slope = b:GetNWFloat("v1_slope")
+    text("SLOPE", 25, 824, 128, muted)
+    text(one(slope) .. "°", 39, 824, 176, white)
     box(585, 79, 1, 329, hair)
     metric(
         627,
@@ -1194,9 +1277,14 @@ local function landing(b, goal)
             n = n + 1
         end
     end
-    text("GEAR", 23, 627, 374, muted)
     local deployed = n == 4 and (b.v1gear or 0) > 0.99
-    text(deployed and "DOWN   4 / 4" or "DEPLOYING", 24, 968, 374, deployed and ice or orange, 2)
+    local mode = contacts > 0 and "SETTLING"
+        or not deployed and "DEPLOYING"
+        or slope > 7 and "PRECISION"
+        or slope > 3 and "LEVELING"
+        or "GEAR DOWN"
+    text(mode, 23, 627, 374, (contacts > 0 or deployed) and muted or orange)
+    text(fmt("CONTACT   %d / 4", contacts), 24, 968, 374, contacts == 4 and ice or white, 2)
 end
 
 -- Only mark a site the pilot can see. Check the viewport before entering

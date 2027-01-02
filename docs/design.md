@@ -11,10 +11,11 @@ The pilot chooses a location. The server decides whether the vehicle can reach i
 | Module | Responsibility |
 | --- | --- |
 | [flight.lua](../lua/vectorone/flight.lua) | Server. Owns the assembly, input validation, flight states, physics callback and telemetry. |
+| [landinggear.lua](../lua/vectorone/landinggear.lua) | Server. Fits the ground plane, resolves four shoe positions and normals, limits descent and measures support. |
 | [terrain.lua](../lua/vectorone/terrain.lua) | Shared. Defines world bounds, ceiling and column traces, chart framing and candidate peak heights. |
 | [planner.lua](../lua/vectorone/planner.lua) | Server. Generates candidate routes, ranks them and asks the controller to test clearance. |
 | [trajectory.lua](../lua/vectorone/trajectory.lua) | Server. Computes reference position, velocity, acceleration, body attitude and resistance. |
-| [flightdata.lua](../lua/vectorone/flightdata.lua) | Shared. Encodes and decodes the plotted profile and landing statistics. |
+| [flightdata.lua](../lua/vectorone/flightdata.lua) | Shared. Encodes and decodes the plotted profile, signed thruster activity and landing statistics. |
 | [timeline.lua](../lua/vectorone/timeline.lua) | Shared. Records event times, transmits one flight snapshot and interpolates the display. |
 | [structure.lua](../lua/vectorone/structure.lua) | Client. Builds the cabin and exterior meshes, defines screen geometry and animates the hatch, legs and jets. |
 | [cockpit.lua](../lua/vectorone/cockpit.lua) | Client. Handles the seat camera, chart input, console, landing view and windscreen projection. |
@@ -26,7 +27,7 @@ Garry's Mod supplies the world, Hunter collision models, constraints, Nova seat 
 
 World X and Y span the ground plane. Positive Z points upward. The chart treats positive Y as north. Source yaw is converted to compass heading by `(90 − yaw) mod 360`. In the cabin, positive local X points forward, negative local Y points right and local Z follows the nose.
 
-The controller uses Source units (SU), seconds and degrees. The instruments use 0.0254 m per SU. A position on the planned path represents a point 50 SU below the body origin in world Z. The tracker subtracts this offset from the measured body position. Collision sweeps add it back. A nominal end-of-path height of 76 SU therefore puts the body center 126 SU above the landing site.
+The controller uses Source units (SU), seconds and degrees. The instruments use 0.0254 m per SU. A position on the planned path represents a point 50 SU below the body origin in world Z. The tracker subtracts this offset from the measured body position. Collision sweeps add it back. The landing datum is the surveyed center height plus any extra belly clearance needed on a slope. A nominal end-of-path height of 76 SU puts the body center 126 SU above that datum.
 
 Three time bases serve different purposes.
 
@@ -50,7 +51,7 @@ Three time bases serve different purposes.
 
 The mixer uses a base mass of 206, rising to 242 with all four plates. The parented prisoner pod uses the Nova jeep seat, is non-solid and contributes no separate welded mass. The rendered shell and leg mechanisms follow the physical assembly. The collision geometry approximates their shape.
 
-Retraction removes the plates. During deployment the visible legs can be moving while the physical plates are still absent. Near the ground each plate inherits the velocity at its attachment point and the body's angular velocity. This limits the impulse that a stationary plate would introduce when welded to a moving craft.
+Each plate is a separate rubber contact welded at the calculated height and angle for that landing. The welds carry the parked weight. The controller damps vertical motion with the main thrusters during load transfer. Retraction removes the plates. During deployment the visible legs can be moving while the physical plates are still absent. Near the ground each plate inherits the velocity at its attachment point and the body's angular velocity. This limits the impulse that a stationary plate would introduce when welded to a moving craft.
 
 ## Ownership and requests
 

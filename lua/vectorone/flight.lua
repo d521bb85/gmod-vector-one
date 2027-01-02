@@ -30,7 +30,8 @@ local liftHeight = 112
 local minHeadroom = terrain.minimumHeadroom(liftHeight)
 local foldTime = 0.75
 local padMass = 9
-local padRadius = 98
+local suspension = include("vectorone/landinggear.lua")
+local padRadius = suspension.radius
 local mask = bit.bor(MASK_SOLID, CONTENTS_WATER)
 local logging =
     CreateConVar("vone_log", "0", FCVAR_ARCHIVE, "Write Vector One events to data/vectorone/flight.txt")
@@ -108,12 +109,15 @@ if V.ship then
     end
 end
 local function pad(c, i)
+    local foot = c.stance and c.stance[i]
+    local dz = foot and foot.dz or 0
+    local rotation = foot and suspension.rotation(foot) or angle_zero
     local e = part(
         c,
         "prop_physics",
         shoe,
-        c.body:LocalToWorld(polar(i) * padRadius - Z * 48.25),
-        c.body:GetAngles(),
+        c.body:LocalToWorld(polar(i) * padRadius + Z * (dz - 48.25)),
+        c.body:LocalToWorldAngles(rotation),
         padMass,
         Color(53, 63, 70)
     )
@@ -125,6 +129,7 @@ local function pad(c, i)
     local omega = c.ph:GetAngleVelocity()
     weld(c, e)
     local plate = e:GetPhysicsObject()
+    plate:SetMaterial("rubber")
     plate:SetVelocityInstantaneous(v)
     plate:AddAngleVelocity(omega - plate:GetAngleVelocity())
     c.pads[i] = e
@@ -144,6 +149,8 @@ local function gear(c, down)
     end
     c.body:SetNWBool("v1_down", down)
     if not down then
+        c.contacts = 0
+        c.stance = nil
         for i, e in ipairs(c.pads) do
             c.body:SetNWEntity("v1_pad" .. i, NULL)
             if IsValid(e) then
@@ -279,16 +286,53 @@ local function downRay(c, p)
         mask = mask,
     })
 end
+local minNormal = math.cos(math.rad(16))
 local function dry(t)
     return t.HitWorld
         and not t.StartSolid
         and not t.HitSky
-        and t.HitNormal.z > 0.991
+        and t.HitNormal.z >= minNormal
         and bit.band(t.Contents or 0, CONTENTS_WATER) == 0
         and bit.band(util.PointContents(t.HitPos + Z * 2), CONTENTS_WATER) == 0
 end
--- Test the full pad footprint and a clear vertical approach.
-local function landing(c, x, y, top, survey, spawn)
+-- Keep the full approach sweep clear above the hill. Trace the last
+-- section in smaller columns so the uphill ground cannot block the hull.
+local function clearApproach(c, p, top, stance)
+    local sweep = { filter = c.parts, mask = mask }
+    local function clear(x, y, w, upper, lower)
+        sweep.start = p + Vector(x, y, upper)
+        sweep.endpos = p + Vector(x, y, lower)
+        sweep.mins = Vector(-w, -w, 0)
+        sweep.maxs = Vector(w, w, 6)
+        local tr = util.TraceHull(sweep)
+        return not tr.StartSolid and not tr.Hit
+    end
+    local grade = abs(stance.gx) + abs(stance.gy)
+    local capZ = 8 + grade * 105
+    if not clear(0, 0, 105, top - p.z - 5, capZ) then
+        return false
+    end
+    if capZ > 10 then
+        for x = -84, 84, 42 do
+            for y = -84, 84, 42 do
+                local floor = stance.gx * x + stance.gy * y + grade * 21
+                if not clear(x, y, 21, capZ, floor + 6) then
+                    return false
+                end
+            end
+        end
+    end
+    return true
+end
+local function footprint(c, p, yaw)
+    return suspension.survey(p, yaw, function(offset)
+        local tr = downRay(c, p + offset + Z * 34)
+        if dry(tr) then
+            return tr
+        end
+    end)
+end
+local function landing(c, x, y, top, survey, spawn, heading)
     if not terrain.contains(x, y) then
         return
     end
@@ -308,7 +352,7 @@ local function landing(c, x, y, top, survey, spawn)
         if not t.HitWorld or t.StartSolid then
             return nil, "SITE OBSTRUCTED"
         end
-        if t.HitNormal.z <= 0.991 then
+        if t.HitNormal.z < minNormal then
             return nil, "SLOPE TOO STEEP"
         end
         return nil, "NO SOLID GROUND"
@@ -326,34 +370,22 @@ local function landing(c, x, y, top, survey, spawn)
     if top - p.z < 174 or not util.IsInWorld(p + Z * 80) then
         return
     end
-    local h = util.TraceHull({
-        start = Vector(x, y, top - 5),
-        endpos = p + Z * 8,
-        mins = Vector(-95, -95, 0),
-        maxs = Vector(95, 95, 6),
-        filter = c.parts,
-        mask = mask,
-    })
-    if h.StartSolid or h.Hit then
+    local yaw = heading or 0
+    if not heading and not spawn and IsValid(c.body) then
+        yaw = (p - c.body:GetPos()):Angle().y
+    end
+    local stance, why = footprint(c, p, yaw)
+    if not stance then
+        return nil, why
+    end
+    if not clearApproach(c, p, top, stance) then
         return nil, "APPROACH BLOCKED"
     end
-    local zmin, zmax = p.z, p.z
-    for i = 0, 15 do
-        local q = p
-            + Vector(math.cos(i * math.pi / 8) * (padRadius + 5), math.sin(i * math.pi / 8) * (padRadius + 5), 26)
-        local tr = downRay(c, q)
-        if not dry(tr) then
-            return
-        end
-        zmin, zmax = min(zmin, tr.HitPos.z), max(zmax, tr.HitPos.z)
-        if zmax - zmin > 3.5 then
-            return nil, "UNEVEN GROUND"
-        end
-    end
+    local datum = p.z + stance.lift
     if survey and not spawn then
-        -- A flat footprint can still leave the wider brake-to-landing
+        -- A suitable footprint can still leave the wider brake-to-landing
         -- handoff inside a wall. Let the site search continue in that case.
-        local exit = Vector(x, y, zmax + groundOffset + 76)
+        local exit = Vector(x, y, datum + groundOffset + 76)
         local handoff = util.TraceHull({
             start = exit,
             endpos = exit,
@@ -366,9 +398,9 @@ local function landing(c, x, y, top, survey, spawn)
             return nil, "APPROACH BLOCKED"
         end
     end
-    return Vector(x, y, zmax)
+    return Vector(x, y, datum), nil, stance
 end
-local function nearby(c, at, radius, top, spawn)
+local function nearby(c, at, radius, top, spawn, heading)
     local survey, parking, reason
     if not top then
         local origin = IsValid(c.body) and c.body:GetPos() or at + Z * 56
@@ -378,13 +410,14 @@ local function nearby(c, at, radius, top, spawn)
         local count = max(1, math.ceil(d * 0.145))
         for i = 0, count - 1 do
             local a = 2 * math.pi * i / count
-            local p, why = landing(c, at.x + d * math.cos(a), at.y + d * math.sin(a), top, survey, spawn)
+            local p, why, stance =
+                landing(c, at.x + d * math.cos(a), at.y + d * math.sin(a), top, survey, spawn, heading)
             if d == 0 then
                 reason = why
             end
             if p then
                 if not spawn or terrain.ceiling(p + Z * 56) - p.z >= 900 then
-                    return p
+                    return p, nil, stance
                 end
                 parking = parking or p
             end
@@ -436,6 +469,8 @@ local function assemble(ply, p, test)
     attachEngine(c, 8, -X * 29 - Z * 4, Y, c.sideMax)
     placeSeat(c)
     canopy(c)
+    local floor = downRay(c, p + Z * 34)
+    c.stance = assert(footprint(c, floor.HitPos, 0))
     touchGear(c)
     ph:EnableMotion(true)
     ph:Wake()
@@ -533,6 +568,7 @@ local function prepare(c, point)
     c.request = nil
     c.arc = nil
     c.peak = nil
+    c.targetStance = nil
     if not terrain.contains(point.x, point.y) then
         note(c, "OUTSIDE MAP LIMITS")
         return false
@@ -541,7 +577,7 @@ local function prepare(c, point)
         note(c, "LOW CEILING")
         return false
     end
-    local p, reason = nearby(c, point, 720)
+    local p, reason, stance = nearby(c, point, 720)
     if not p then
         note(c, reason or "NO SAFE LANDING SITE")
         return false
@@ -557,10 +593,15 @@ local function prepare(c, point)
     local climb = trajectory.climbTime(yaw)
     local height, entry = liftProfile(climb, climb)
     local release = start + Z * height
+    -- The upper corners of a box enclosing the widely spaced legs
+    -- can overlap the uphill side at rest. The surveyed shoes below
+    -- the belly lift vertically out of their individual clear columns.
+    local park = c.stance
+    local floor = park and max(16, (abs(park.gx) + abs(park.gy)) * 104 - park.lift + 4) or 16
     local shaft = util.TraceHull({
         start = start + Z * groundOffset,
         endpos = release + Z * groundOffset,
-        mins = Vector(-104, -104, -34),
+        mins = Vector(-104, -104, floor - groundOffset),
         maxs = Vector(104, 104, 132),
         filter = c.parts,
         mask = mask,
@@ -580,6 +621,7 @@ local function prepare(c, point)
     c.arc = route
     c.start = start
     c.goal = p
+    c.targetStance = stance
     c.peak = route.peak
     c.dist = dist
     c.planned = true
@@ -723,34 +765,31 @@ local function motors(c, vert, side, lean, drag)
     setJet(c.jets[8], (b - yaw) / c.sideMax)
     c.thrust = max(0, main / c.mainMax)
 end
--- The planner uses the highest terrain sample, which can be several units
--- above the ground under a particular foot. Hand the load to the plates
--- using their own clearances. No motion is imposed on the flight body.
-local function contact(c)
-    local gap = math.huge
-    for _, plate in ipairs(c.pads) do
-        if not IsValid(plate) then
-            return false
-        end
-        local foot = plate:LocalToWorld(Vector(0, 0, plate:OBBMins().z))
-        local tr = util.TraceLine({ start = foot + Z * 8, endpos = foot - Z * 12, mask = MASK_SOLID_BRUSHONLY })
-        if tr.Hit and not tr.StartSolid then
-            gap = min(gap, foot.z - tr.HitPos.z)
-        end
-    end
-    return gap <= 0.34
-end
-local function settle(c, t)
+-- A soft handover. Residual thrust damps the last downward motion
+-- until the shoes carry the load. A single high foot cannot declare LANDED.
+local function settle(c, t, vz, support)
     local age = t - c.clock
-    if age >= 0.26 then
-        off(c)
-        return
+    local level = (c.touchPower or 0) * (1 - blend(age / 0.38))
+    if age < 0.38 then
+        level = clamp(level - support * vz * 0.024, 0, support * 0.98)
     end
-    local level = (c.touchPower or 0) * (1 - blend(age / 0.26))
+    -- Retain a little load relief until all four soles stay supported.
+    -- Confirm the final attitude again under full weight with engines off.
+    if not c.unpoweredSince and (not c.bearingSince or t - c.bearingSince < 0.22) then
+        level = max(level, support * 0.12)
+    elseif level == 0 then
+        c.unpoweredSince = c.unpoweredSince or t
+    end
     for i = 1, 8 do
         setJet(c.jets[i], i <= 4 and level or 0)
     end
     c.thrust = level
+end
+local function retarget(c, goal, stance)
+    c.goal, c.targetStance = goal, stance
+    if #c.pads > 0 then
+        gear(c, false)
+    end
 end
 local function tick(c, t)
     local b = c.body
@@ -809,6 +848,8 @@ local function tick(c, t)
         c.fold = nil
         c.yawDrift = 0
         c.before = c.homeYaw
+        c.departureStance = c.stance
+        c.stableSince, c.reseat = nil, nil
         change(c, "LIFT")
         phase = c.phase
     end
@@ -885,7 +926,7 @@ local function tick(c, t)
         if fail then
             c.release = t - r.total
             c.final = true
-            c.goal = c.start
+            retarget(c, c.start, c.departureStance)
             c.request = c.start
             c.divert = true
             c.homeYaw = c.before
@@ -991,15 +1032,16 @@ local function tick(c, t)
     if u > r.top and t > c.lastCheck and h > 28 and phase ~= "SETTLE" then
         c.lastCheck = t + 0.26
         local top = min(c.goal.z + max(180, h + 80), terrain.ceiling(c.goal + Z * 80) - 8)
-        local safe = landing(c, c.goal.x, c.goal.y, top)
+        local safe = landing(c, c.goal.x, c.goal.y, top, nil, nil, c.homeYaw)
         if not safe or abs(safe.z - c.goal.z) > 8 then
-            local alt = nearby(c, c.request, 900)
+            local alt, _, otherStance = nearby(c, c.request, 900, nil, nil, c.homeYaw)
             if alt then
-                c.goal = alt
+                retarget(c, alt, otherStance)
                 c.shift = flat(alt - c.request):Length()
                 note(c, "DIVERTING TO SAFE SITE")
             else
-                c.goal = c.start
+                retarget(c, c.start, c.departureStance)
+                c.homeYaw = c.before
                 c.request = c.start
                 note(c, "RETURN TO LAUNCH")
             end
@@ -1023,8 +1065,20 @@ local function tick(c, t)
         if h < 90 then
             aimed = -clamp(h * 1.52 + 5, 5, 135)
         end
+        if c.targetStance and c.targetStance.slope > 3 and h < 50 then
+            local yawError = abs(math.AngleDifference(c.homeYaw, b:GetAngles().y))
+            aimed = max(aimed, suspension.approach(c.targetStance, h, distance, lateral:Length(), tilt, yawError))
+        end
         if not slow then
             aimed = max(aimed, clamp((155 - h) * 2.1, -270, 212))
+        end
+        if c.reseat then
+            aimed = 70
+            slow = false
+            if h >= 34 then
+                c.reseat = nil
+                c.lastCheck = 0
+            end
         end
         aZ = clamp((aimed - v.z) * 10, -g, 1650)
         local speed = min(575, max(40, sqrt(358 * distance) - 47))
@@ -1041,7 +1095,17 @@ local function tick(c, t)
     end
     phase = c.phase
     if c.down and c.final and h < 110 and abs(v.z) < 155 and tilt < 14 then
+        if #c.pads == 0 then
+            c.stance = c.targetStance
+        end
         touchGear(c)
+    end
+    local support = g * (c.baseMass + padMass * 4) / (4 * c.mainMax)
+    local nearest
+    if phase == "LAND" or phase == "SETTLE" then
+        c.contacts, nearest = suspension.support(c.pads)
+    else
+        c.contacts = 0
     end
     if
         phase == "LAND"
@@ -1050,17 +1114,23 @@ local function tick(c, t)
         and abs(v.z) < 13
         and tilt < 5
         and flat(v):Length() < 14
-        and (contact(c) or (h < 2 and t - c.clock > 3.5 and abs(v.z) < 2))
+        and nearest <= 0.34
+        and c.contacts > 0
     then
-        local support = g * (c.baseMass + padMass * 4) / (4 * c.mainMax)
+        c.unpoweredSince, c.bearingSince, c.stableSince = nil, nil, nil
         c.touchPower = min(c.thrust, support * 0.98)
         c.touchTime, c.touchSpeed = c.airtime, abs(v.z)
         change(c, "SETTLE")
-        settle(c, t)
+        settle(c, t, v.z, support)
     elseif phase == "SETTLE" then
-        settle(c, t)
+        -- Latch cutoff once the shoes carry weight. Small suspension
+        -- oscillations then delay confirmation without pulsing the jets.
+        local supported = c.contacts == 15 and h < 7 and v:Length2D() < 3 and tilt < 3
+        c.bearingSince = supported and abs(v.z) < 8 and (c.bearingSince or t) or nil
+        settle(c, t, v.z, support)
+        c.stableSince = c.unpoweredSince and supported and abs(v.z) < 3 and (c.stableSince or t) or nil
         if t - c.clock > 1 then
-            if h < 7 and abs(v.z) < 13 and v:Length2D() < 14 and tilt < 6 then
+            if c.stableSince and t - c.stableSince > 0.45 then
                 c.completed = true
                 c.error = distance
                 -- Freeze measurements after stable contact. A bounce records a new contact.
@@ -1091,9 +1161,11 @@ local function tick(c, t)
                     )
                 )
                 c.request = nil
-            else
-                c.touchTime = nil
-                change(c, "LAND")
+            elseif t - c.clock > 2 and not c.stableSince then
+                -- Relieve the feet and recheck the approach on a missed seat.
+                c.touchTime, c.touchSpeed = nil, nil
+                c.reseat = true
+                change(c, "CAPTURE")
             end
         end
     else
@@ -1259,35 +1331,26 @@ local function state()
     elseif c.arc and phase ~= "READY" and phase ~= "FAULT" and phase ~= "SETTLE" then
         local time = c.release and CurTime() - c.release or min(0, c.airtime - c.arc.liftTime)
         local gap = max(0, p.z - groundOffset - c.goal.z)
-        local remaining = timeline.approach * math.log(1 + min(gap, 76) / 3.3) / math.log(1 + 76 / 3.3)
+        local duration = timeline.approachTime(c)
+        local remaining = duration * math.log(1 + min(gap, 76) / 3.3) / math.log(1 + 76 / 3.3)
         eta = c.final and max(remaining + max(gap - 76, 0) / 360, range / 240)
-            or max(0, c.arc.total - time) + timeline.approach
+            or max(0, c.arc.total - time) + duration
     end
     b:SetNWBool("v1_trim", (c.recovery or 0) > CurTime())
     b:SetNWFloat("v1_cross", c.cross or 0)
     b:SetNWFloat("v1_yaw", b:GetAngles().y % 360)
     b:SetNWFloat("v1_heading", (c.arc and c.arc.heading or 0) % 360)
-    b:SetNWFloat("v1_alt", alt)
-    b:SetNWFloat("v1_power", c.thrust)
-    for i = 1, 8 do
-        local jet = c.jets[i]
-        local level = 0
-        if IsValid(jet) then
-            level = jet.lastValue or 0
-            if i >= 5 and abs(jet.v1pulse or 0) > abs(level) then
-                level = jet.v1pulse
-            end
-            jet.v1pulse = 0
-        end
-        if phase == "READY" or phase == "FAULT" or phase == "COUNT" then
-            level = 0
-        end
-        if i <= 4 then
-            b:SetNWFloat("v1_main" .. i, math.Round(max(0, level) * 256) / 256)
-        else
-            b:SetNWFloat("v1_rcs" .. i, math.Round(level * 256) / 256)
-        end
+    local site = c.stance or c.targetStance
+    local target = c.targetStance or c.stance
+    b:SetNWFloat("v1_slope", target and target.slope or 0)
+    b:SetNWInt("v1_contacts", c.contacts or 0)
+    for i = 1, 4 do
+        local foot = site and site[i]
+        b:SetNWFloat("v1_leg" .. i, foot and foot.dz or 0)
     end
+    b:SetNWFloat("v1_alt", max(0, alt - (c.down and c.stance and c.stance.lift or 0)))
+    b:SetNWFloat("v1_power", c.thrust)
+    data.publishJets(b, c.jets, phase)
     b:SetNWString("v1_chart", data.chart(c, sample))
     b:SetNWString("v1_report", c.report or "")
     b:SetNWFloat("v1_peak", (c.peak or c.start.z) - c.start.z)
@@ -1404,7 +1467,9 @@ local function summon(p)
     end
     local pt = spawnSite(V.ship or { parts = {} }, p:GetPos(), aim)
     if not pt then
-        p:ChatPrint("Vector One • Find a level, dry area with room for the cabin and try !v1 again")
+        p:ChatPrint(
+            "Vector One • Find a dry, gently sloping or level area with room for the cabin and try !v1 again"
+        )
         return
     end
     V.remove()

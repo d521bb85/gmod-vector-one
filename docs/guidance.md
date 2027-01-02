@@ -16,18 +16,19 @@ Spawn placement starts 240 SU ahead of the player and searches out to 648 SU in 
 
 ## Resolve the landing footprint
 
-The server runs the following tests in [flight.lua](../lua/vectorone/flight.lua). It filters out the craft's own parts.
+The server filters out the craft's own parts. [Flight control](../lua/vectorone/flight.lua) runs world traces and [landing gear](../lua/vectorone/landinggear.lua) fits the surface and computes the stance.
 
-1. Require a world hit inside the map. Reject sky, solid starts, water at the hit or 2 SU above it, and surface normals with vertical component at or below 0.991.
-2. Require at least 174 SU of approach height. Sweep a rectangular hull with a half-width of 95 SU down the column to 8 SU above the floor.
-3. Sample 16 equally spaced points on a 103 SU radius. Every sample must pass the dry surface test. The center and ring must fit in a vertical range of 3.5 SU. Use the highest sample as the site elevation.
-4. For a surveyed destination, check the volume occupied at the transition to terminal control. Its center is 126 SU above the site. Its half-width is 112 SU and its vertical limits relative to that center are −35 and +122 SU.
+1. Require a world hit, a dry center and at least 174 SU of approach height. Reject sky, solid starts, water at the hit or 2 SU above it, and local normals steeper than 16° at any sample.
+2. Fit a plane to 16 equally spaced samples on a 103 SU radius. The mean is the intercept. Projecting the sampled heights onto the ring's X and Y directions gives the two gradient components. Reject a fitted slope above 12°. Check the center, the outer ring, eight inner points at radius 49 and the four shoe centers against this plane. Maximum residual is 2.4 SU, reduced to 1.65 SU above 7°.
+3. Orient the feet at the expected touchdown heading. Each sole center is 98 SU from the axis. Sample all four corners around each center and compare their heights with its local tangent plane. Maximum deviation is 0.7 SU, reduced to 0.45 SU above 7°. The highest positive deviation adds clearance to that foot.
+4. Raise the datum by `max(0, 103 × tan(slope) − 14)` SU. Fit each plate to its own local normal and allow up to 31 SU of extension or 16 SU of retraction. The fuselage targets an upright attitude.
+5. Sweep the approach with a half-width of 105 SU. Over sloping terrain the last section uses a five-by-five grid of smaller columns that end above the fitted surface. Check the handoff volume 126 SU above the datum with a half-width of 112 SU and vertical bounds of −35 and +122 SU.
 
 The search tests the requested point first, then rings 36 SU apart out to 720 SU. Each ring has `max(1, ceil(0.145 × radius))` samples. The first passing sample wins. A site with less than 160 SU of horizontal range is too close. The search approximates a nearby landing site and does not optimize the choice of site and route together.
 
 ## Plan departure and altitude
 
-The initial headroom check requires 503 SU. The predicted climb also needs an unobstructed shaft extending 104 SU horizontally in each direction and from −34 to +132 SU relative to the body center along the climb.
+The initial headroom check requires 503 SU. The predicted climb also needs an unobstructed shaft extending 104 SU horizontally in each direction and up to 132 SU above the body center. The lower limit normally sits 34 SU below the center and rises to clear the uphill edge of the fitted plane.
 
 Let `z0` be the departure elevation, `zr` the predicted release elevation, `zg` the goal elevation and `top` the local ceiling. The preferred peak and permitted interval are
 
@@ -138,13 +139,15 @@ The struts start extending during braking. The nominal delay is 46% of the braki
 
 In terminal control, the controller limits horizontal speed as a function of distance. It can slow descent or climb to regain alignment. Below 90 SU, nominal descent speed follows `clamp(1.52 × height + 5, 5, 135)` SU/s. The controller treats the craft as aligned when horizontal error is below 38 SU and drift below 62 SU/s. It commands an upright attitude near the ground.
 
+Above 3° of grade and below 50 SU, descent is limited to `1.36 × max(height, 0) + 3.8` SU/s. Above 7° the limit becomes `1.08 × max(height, 0) + 2.8` SU/s. The controller can hold or climb toward 22 SU until horizontal error is within 5 SU, drift within 12 SU/s, tilt within 3° and heading error within 2°. The timeline budgets 1.72, 2.02 or 2.50 seconds for the three approach modes and replaces estimates with measured events.
+
 | Condition | Response |
 | --- | --- |
 | Gear commanded down, terminal control, height below 110 SU, vertical speed magnitude below 155 SU/s and tilt below 14° | Fit the four collision plates. |
-| Landing state with four plates, height below 8 SU, vertical speed magnitude below 13 SU/s, drift below 14 SU/s and tilt below 5° | Look for a foot within 0.34 SU of solid ground. A nearly stationary craft below 2 SU can also qualify after 3.5 s in the landing state. |
-| First qualifying contact | Record time and vertical speed, taper support over 0.26 s and check stability. |
+| Landing state with four plates, height below 8 SU, vertical speed magnitude below 13 SU/s, drift below 14 SU/s and tilt below 5° | Begin load transfer when the lowest clearance reaches 0.34 SU and a shoe is supported. A contact bit uses the vertical separation from the physical sole center to the world, between −1.6 and +0.85 SU. |
+| First qualifying contact | Record time and vertical speed. Taper main thrust over 0.38 s with vertical damping. Retain at least 12% of hover support until all four feet have held for 0.22 s with tilt below 3°, height below 7 SU, horizontal speed below 3 SU/s and vertical speed magnitude below 8 SU/s. |
 | Height above 9 SU, upward speed above 26 SU/s, drift above 25 SU/s or tilt above 7° during settling | Reenter capture and take new measurements at the next contact. |
-| After one second, height below 7 SU, vertical speed magnitude below 13 SU/s, drift below 14 SU/s and tilt below 6° | Finalize the landing report and enter `READY`. Otherwise resume landing control. |
+| At least one second since contact and 0.45 s under full weight with four supported feet, height below 7 SU, both speed magnitudes below 3 SU/s and tilt below 3° | Finalize the landing report and enter `READY`. If unstable after two seconds, climb above 34 SU and check the approach again. |
 
 ![Vertical approach with the four struts deployed](images/landing.jpg)
 

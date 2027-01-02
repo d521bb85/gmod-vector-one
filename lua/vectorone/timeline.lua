@@ -6,6 +6,13 @@ local min, max, floor = math.min, math.max, math.floor
 -- Nominal time from the end of the reference arc to first contact.
 -- The same allowance is used by the cockpit ETA.
 timeline.approach = 1.72
+function timeline.approachTime(c)
+    local site = c.targetStance
+    if not site or site.slope <= 3 then
+        return timeline.approach
+    end
+    return site.careful and 2.5 or 2.02
+end
 
 local event = { BOOST = 2, PITCH = 2, COAST = 3, FLIP = 4, BRAKE = 5, CAPTURE = 6, LAND = 6, SETTLE = 7 }
 function timeline.mark(c, phase)
@@ -30,7 +37,7 @@ local function schedule(c)
     local approach = times[6] or lift + r.total
     -- Hold back one timestamp unit until contact. A larger sliding margin
     -- would push every marker backwards just before a nominal touchdown.
-    local finish = times[7] or max(approach + timeline.approach, elapsed + 0.001)
+    local finish = times[7] or max(approach + timeline.approachTime(c), elapsed + 0.001)
     local points = { elapsed, lift, lift + r.burn, lift + r.turnAt, lift + r.brake, approach, finish }
     -- Bypassed phases take zero time. Their markers coincide with capture.
     for i = 2, 5 do

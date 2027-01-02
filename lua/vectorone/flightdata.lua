@@ -95,4 +95,40 @@ function data.decode(packet)
     end
     return values
 end
+-- One two-bit field per Wire channel. Positive and negative pulses
+-- drive opposite ports. Keep the existing plume samples independent.
+function data.publishJets(body, jets, phase)
+    local enabled = phase ~= "READY" and phase ~= "COUNT" and phase ~= "FAULT"
+    local firing = 0
+    for i = 1, 8 do
+        local jet = jets[i]
+        local level, pulse = 0, 0
+        if IsValid(jet) then
+            if enabled then
+                level, pulse = jet.lastValue or 0, jet.v1pulse or 0
+            end
+            jet.v1pulse = 0
+        end
+        if i <= 4 then
+            body:SetNWFloat("v1_main" .. i, math.Round(math.max(0, level) * 256) / 256)
+        else
+            if math.abs(pulse) > math.abs(level) then
+                level = pulse
+            end
+            body:SetNWFloat("v1_rcs" .. i, math.Round(level * 256) / 256)
+        end
+        -- A pulse can start and stop inside the 80 ms sample period.
+        local command = level ~= 0 and level or pulse
+        if command ~= 0 then
+            firing = firing + (command > 0 and 1 or 2) * 4 ^ (i - 1)
+        end
+    end
+    body:SetNWInt("v1_firing", firing)
+end
+
+function data.direction(firing, index)
+    local code = math.floor(firing / 4 ^ (index - 1)) % 4
+    return code == 1 and 1 or code == 2 and -1 or 0
+end
+
 return data

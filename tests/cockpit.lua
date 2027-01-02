@@ -571,6 +571,58 @@ return function(env, callbacks, loadIn, vec, V)
         coords.v1_time = 0
     end
     print("Sequential countdown, interlocks and reset passed.")
+    -- Verify which nozzle lights, independent of the order of the arcs in the UI.
+    do
+        local oldColor, oldPoly = env.surface.SetDrawColor, env.surface.DrawPoly
+        local current, lit, main
+        env.surface.SetDrawColor = function(col)
+            current = col
+        end
+        env.surface.DrawPoly = function(points)
+            if not current or points[1].y >= 75 then
+                return
+            end
+            if current.r == 111 and current.g == 227 and current.b == 255 then
+                for _, p in ipairs(points) do
+                    lit.x = lit.x + p.x - 768
+                    lit.y = lit.y + p.y - 39
+                    lit.n = lit.n + 1
+                end
+            elseif current.r == 255 and current.g == 215 and current.b == 146 then
+                main.x, main.y = points[1].x - 608, points[1].y - 39
+            end
+        end
+        local function sample(phase, index, sign)
+            coords.v1_phase = phase
+            coords.v1_firing = 4 ^ (index - 1) * (sign > 0 and 1 or 2)
+            lit, main = { x = 0, y = 0, n = 0 }, {}
+            frame()
+        end
+        for i = 1, 4 do
+            sample("LIFT", i, 1)
+            assert(labels.MAIN and labels.RCS and lit.n == 0 and main.x and (main.x < 0) == (i <= 2))
+            assert((main.y < 0) == (i == 1 or i == 4))
+        end
+        for i = 5, 8 do
+            for _, sign in ipairs({ 1, -1 }) do
+                sample("BRAKE", i, sign)
+                assert(lit.n > 0 and not main.x)
+                if i <= 6 then
+                    assert(lit.y * sign > 0 and math.abs(lit.y) > math.abs(lit.x) and (lit.x < 0) == (i == 5))
+                else
+                    assert(lit.x * sign > 0 and math.abs(lit.x) > math.abs(lit.y) and (lit.y < 0) == (i == 7))
+                end
+            end
+        end
+        sample("FAULT", 7, 1)
+        assert(lit.n == 0 and not main.x)
+        sample("COUNT", 3, 1)
+        assert(not labels.MAIN and not labels.RCS)
+        coords.v1_firing = 0
+        env.surface.SetDrawColor, env.surface.DrawPoly = oldColor, oldPoly
+        print("Four bell positions and eight signed RCS exhaust directions passed.")
+    end
+
     coords.v1_timeline = "4:flight:10000:2:0"
     for _, phase in ipairs({
         "LIFT",
@@ -588,6 +640,38 @@ return function(env, callbacks, loadIn, vec, V)
         assert(not click(850, 451))
         assert(labels.TOUCHDOWN and not labels.LAUNCH and not labels.CANCEL)
         assert(not click(327, 155))
+    end
+    do
+        coords.v1_phase = "LAND"
+        coords.v1_slope = 11.93
+        coords.v1_leg1, coords.v1_leg3 = -25.84, 13.54
+        coords.v1_contacts = 0
+        body.v1gear = 1
+        for i = 1, 4 do
+            coords["v1_pad" .. i] = {}
+        end
+        frame()
+        assert(labels["11.9°"] and labels.PRECISION and labels["CONTACT   0 / 4"])
+        assert(labels["+66 cm"] and labels["-34 cm"])
+        assert(left["+66 cm"] < left["-34 cm"] and heights["+66 cm"] < heights["-34 cm"])
+        coords.v1_contacts = 5
+        frame()
+        assert(labels.SETTLING and labels["CONTACT   2 / 4"])
+        coords.v1_contacts = 15
+        frame()
+        assert(labels["CONTACT   4 / 4"] and not labels.DEPLOYING)
+        coords.v1_contacts = 0
+        coords.v1_slope = 4.5
+        frame()
+        assert(labels.LEVELING)
+        coords.v1_slope = 0
+        frame()
+        assert(labels["GEAR DOWN"])
+        coords.v1_leg1, coords.v1_leg3 = 0, 0
+        for i = 1, 4 do
+            coords["v1_pad" .. i] = nil
+        end
+        body.v1gear = nil
     end
     coords.v1_powered = true
     coords.v1_phase = "COAST"

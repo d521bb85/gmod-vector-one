@@ -1,6 +1,6 @@
 # Vector One
 
-Vector One is a single-seat autonomous lander for **Garry's Mod, single-player Sandbox**. Pick a point on the terrain, review the landing site and press **Launch**. The capsule turns toward the destination, flies the route and lands upright on four folding legs.
+Vector One is a single-seat autonomous lander for **Garry's Mod, single-player Sandbox**. Pick a point on the terrain, review the landing site and press **Launch**. The capsule turns toward the destination, flies the route and lands upright on four folding legs that adjust independently to the terrain.
 
 ![Vector One standing on its landing legs](docs/images/lander.jpg)
 
@@ -19,17 +19,17 @@ Keep a single copy. Check that `garrysmod/addons/vector_one/lua/autorun/vector_o
 
 ## First flight
 
-1. Stand on open, level ground and face the area where you want the capsule. Type `!v1` in chat or run `vone_spawn` in the console.
+1. Stand on open, dry ground and face the area where you want the capsule. Type `!v1` in chat or run `vone_spawn` in the console.
 2. Walk up to the cabin, look at it and press **E**.
-3. On the left side of the console, drag the chart to pan and use the wheel to zoom. Click a dry, level destination. The **white ring** marks where the autopilot plans to land. An amber mark shows a displaced request.
+3. On the left side of the console, drag the chart to pan and use the wheel to zoom. Click a dry destination. Smooth slopes up to 12° are eligible. The **white ring** marks where the autopilot plans to land. An amber mark shows a displaced request.
 4. Press **Launch**. You can **Cancel** during the three-second countdown. After liftoff the computer controls the entire flight.
 5. Wait for **Landed**. Press **Next Flight** to plan another trip or **E** to leave. Run `vone_remove` from outside to remove the parked craft.
 
 ![Pilot view over Big City with the flight profile and three cameras on the central console](docs/images/cockpit-cameras.png)
 
-The wide console rises from the floor for planning and the landing report. In flight it moves down and away to open the view through the windscreen. Three live views on the right look along the nose, down past the engines and out over the starboard landing leg. Hold **Left Alt** and move the mouse to look around.
+The wide console rises from the floor for planning and the landing report. In flight it moves down and away to open the view through the windscreen. During flight the header shows which main engines and maneuvering jets are firing. Three live views on the right look along the nose, down past the engines and out over the starboard landing leg. Hold **Left Alt** and move the mouse to look around.
 
-The lander surveys the active map. It needs room to climb, a clear route and a footprint large enough for all four feet. It can select a nearby site or decline the flight. No landing pad or map configuration is required.
+The lander surveys the active map. It needs room to climb, a clear route and a footprint large enough for all four feet. It checks the ground under each shoe and slows the final descent on steeper slopes. Steps, rocks, gaps, water or obstructions can cause it to select a nearby site or decline the flight. No landing pad or map configuration is required.
 
 ## Guides
 
