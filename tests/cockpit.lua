@@ -65,7 +65,7 @@ return function(env, callbacks, loadIn, vec, V)
             return axes
         end,
     }
-    local panel = { center = vec(504, 246, 0), origin = zero, plane = axes }
+    local panel = { center = vec(669, 246, 0), origin = zero, plane = axes, w = 1338, h = 492, rim = 0.413 }
     local C = {
         seated = function()
             return body
@@ -195,8 +195,7 @@ return function(env, callbacks, loadIn, vec, V)
     loadIn(env, "vectorone/cockpit.lua")
     env.hook.Add = register
     do
-        -- Bounds include the bezel and the entire travel of the left arm,
-        -- measured from the pilot eye as a fraction of forward depth.
+        -- The combined console fits with a margin for the bezel throughout travel.
         local oldW = env.ScrW
         for _, aspect in ipairs({ 4 / 3, 16 / 10, 16 / 9, 21 / 9, 32 / 9 }) do
             env.ScrW = function()
@@ -204,7 +203,7 @@ return function(env, callbacks, loadIn, vec, V)
             end
             local fov = pilotCamera().fov
             local vertical = 0.75 * math.tan(math.rad(fov / 2))
-            assert(vertical * aspect > 1.151 and vertical > 0.579, "clipped cabin display")
+            assert(vertical * aspect > 0.69 and vertical > 0.64, "clipped cabin display")
             assert(aspect ~= 16 / 9 or fov == 84, "changed default pilot view")
         end
         env.ScrW = oldW
@@ -254,6 +253,10 @@ return function(env, callbacks, loadIn, vec, V)
     coords.v1_planned = true
     coords.v1_chosen = true
     assert(click(850, 451) == "VOne.Go" and labels.LAUNCH)
+    assert(labels.NOSE and labels.ENGINES and labels.STARBOARD)
+    for _, y in ipairs({ 80, 246, 449 }) do
+        assert(not click(1150, y) and not click(1010, y), "camera column accepted a navigation click")
+    end
     assert(not click(228, 447))
     assert(click(504, 204) == "VOne.Pick" and sent[2] == goal.x and sent[3] == goal.y)
     assert(not click(45, 456) and not click(144, 455))
@@ -323,6 +326,10 @@ return function(env, callbacks, loadIn, vec, V)
         mouse(200, 80, 1)
         mouse(-50, -20)
         assert(#sent == 0)
+        assert(labels.NOSE and labels.ENGINES and labels.STARBOARD)
+        for _, y in ipairs({ 80, 246, 449 }) do
+            assert(not click(1150, y) and not click(1010, y), "camera column accepted a navigation click")
+        end
         assert(not click(228, 447))
         expect(504, 204, goal.x, goal.y)
 
@@ -374,6 +381,7 @@ return function(env, callbacks, loadIn, vec, V)
             local k = 22 / (22 + (x - 504) * 0.008)
             return 504 + (x - 504) * k, 246 + (y - 246) * k
         end
+        panel.origin = vec(0, 0, -504 * 0.008)
         panel.plane = {
             Forward = function()
                 return vec(1, 0, 0.008)
@@ -391,7 +399,7 @@ return function(env, callbacks, loadIn, vec, V)
         x, y = screen(615, 251)
         mouse(x, y, 1, 1)
         mouse(x, y)
-        V.ToScreen, panel.plane = oldProjection, axes
+        V.ToScreen, panel.plane, panel.origin = oldProjection, axes, zero
         frame()
         expect(615, 251, a, b)
         for _, dir in ipairs({ 1, -1 }) do
@@ -408,6 +416,10 @@ return function(env, callbacks, loadIn, vec, V)
     -- Inspect the actual 3D2D geometry up to the start of the button bar.
     do
         coords.v1_planned = false
+        assert(labels.NOSE and labels.ENGINES and labels.STARBOARD)
+        for _, y in ipairs({ 80, 246, 449 }) do
+            assert(not click(1150, y) and not click(1010, y), "camera column accepted a navigation click")
+        end
         assert(not click(228, 447))
         for _ = 1, 4 do
             wheel = wheel + 8
@@ -667,14 +679,14 @@ return function(env, callbacks, loadIn, vec, V)
             check(vec(100, 50, 5), false, 0)
             panel.center = zero
             check(ahead, false, 0)
-            panel.center = vec(1500, 0, 0)
-            C.monitor = { w = 512, h = 780, plane = axes, units = 0.017, origin = zero, center = zero }
+            -- Ray crosses the rightmost camera tile, outside the chart.
+            panel.center = vec(-580, 0, 0)
             check(ahead, false, 0)
             assert(labels.NOSE and labels.ENGINES and labels.STARBOARD)
             C.feed = "ENGINES"
             frame()
             assert(not next(labels), "recursive camera panel")
-            C.feed, C.monitor = nil, nil
+            C.feed, panel.center = nil, vec(1500, 0, 0)
             check(ahead, true, 1)
         end
         panel.center = original

@@ -503,3 +503,4 @@ water = true
 assert(not addon.spawnSite(c, zero, vec(1, 0, 0)) and not addon.plan(c, goal))
 print("Map bounds, elevated floors, deep valleys, stepped sky, water and headroom passed.")
 dofile("tests/cockpit.lua")(env, callbacks, loadIn, vec, V)
+dofile("tests/console.lua")(env, loadIn, vec, V, close)

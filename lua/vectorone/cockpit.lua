@@ -158,9 +158,8 @@ local function camera(b)
     return {
         origin = p,
         angles = a,
-        -- Source scales horizontal FOV from a 4:3 base. Keep the outboard
-        -- screen in frame on narrower displays and the buttons on ultrawide.
-        fov = math.max(84, math.deg(2 * math.atan(math.max(0.502 * aspect, 1.58 / aspect)))),
+        -- Allow for the entire centered bezel on narrow viewports.
+        fov = math.max(84, math.deg(2 * math.atan(0.95 / aspect))),
         -- Keep the seated body in view when looking down. Start the view
         -- beyond the head and glasses without hiding the forearms or screens.
         znear = 9,
@@ -397,9 +396,10 @@ local hotX, hotY = -1, -1
 -- mouse position, including the final motion on the release frame.
 local projection = {}
 local function project(b, screen)
-    local p = screen.center
+    -- Project only the interactive left region of the shared face.
     local x = screen.plane:Forward() * C.w * C.units * 0.5
     local y = screen.plane:Right() * C.h * C.units * 0.5
+    local p = screen.origin + x + y
     local function point(v)
         return b:LocalToWorld(v):ToScreen()
     end
@@ -1204,7 +1204,7 @@ end
 local function blocksView(e)
     return e ~= LocalPlayer() and not e:GetNWBool("v1_part") and not IsValid(e:GetNWEntity("v1_parent"))
 end
--- Neither display has a collision hull for the world visibility trace.
+-- The world trace cannot see the console, including its camera strip.
 local function behindPanel(ray, screen)
     if not screen or not screen.center then
         return false
@@ -1219,9 +1219,8 @@ local function behindPanel(ray, screen)
         return false
     end
     local hit = C.eye + ray * t - screen.center
-    local units = screen.units or C.units
-    return math.abs(hit:Dot(screen.plane:Forward())) <= (screen.w or C.w) * units / 2 + 0.38
-        and math.abs(hit:Dot(screen.plane:Right())) <= (screen.h or C.h) * units / 2 + 0.38
+    return math.abs(hit:Dot(screen.plane:Forward())) <= screen.w * C.units / 2 + screen.rim
+        and math.abs(hit:Dot(screen.plane:Right())) <= screen.h * C.units / 2 + screen.rim
 end
 local function visibleTarget(b)
     local phase = stage(b)
@@ -1244,7 +1243,7 @@ local function visibleTarget(b)
     then
         return
     end
-    if behindPanel(ray, C.screen) or behindPanel(ray, C.monitor) then
+    if behindPanel(ray, C.screen) then
         return
     end
     -- Aim just above the ground so the landing surface does not hide itself.
@@ -1344,6 +1343,7 @@ local function drawScreen(b, hdg)
         end
         timeline(s, b:GetNWBool("v1_powered"))
     end
+    C.drawFeeds(font[20])
 end
 
 local function display(b, origin, a, scale, fn, ...)
@@ -1375,9 +1375,6 @@ hook.Add("PostDrawTranslucentRenderables", "VOne.Panels", function(depth, sky)
         projection.body = nil
     end
     display(b, C.screen.origin, C.screen.plane, C.units, drawScreen, b, hdg)
-    if C.monitor and C.monitor.origin then
-        display(b, C.monitor.origin, C.monitor.plane, C.monitor.units, C.drawMonitor, font[28])
-    end
     do
         local f = C.look:Forward()
         local a = C.look:Right():AngleEx(-f)

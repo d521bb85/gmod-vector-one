@@ -17,8 +17,8 @@ The pilot chooses a location. The server decides whether the vehicle can reach i
 | [flightdata.lua](../lua/vectorone/flightdata.lua) | Shared. Encodes and decodes the plotted profile and landing statistics. |
 | [timeline.lua](../lua/vectorone/timeline.lua) | Shared. Records event times, transmits one flight snapshot and interpolates the display. |
 | [structure.lua](../lua/vectorone/structure.lua) | Client. Builds the cabin and exterior meshes, defines screen geometry and animates the hatch, legs and jets. |
-| [cockpit.lua](../lua/vectorone/cockpit.lua) | Client. Handles the seat camera, chart input, instrument panels, landing view and windscreen projection. |
-| [cameras.lua](../lua/vectorone/cameras.lua) | Client. Schedules external views and draws the right display. |
+| [cockpit.lua](../lua/vectorone/cockpit.lua) | Client. Handles the seat camera, chart input, console, landing view and windscreen projection. |
+| [cameras.lua](../lua/vectorone/cameras.lua) | Client. Schedules external views and draws the camera column on the shared display. |
 
 Garry's Mod supplies the world, Hunter collision models, constraints, Nova seat and rendering APIs. [Wiremod](https://github.com/wiremod/wire) supplies `gmod_wire_thruster`. Lua drives each thruster through input `A`. The flight computer runs in the addon itself. Vector One references game models and materials by path. The package includes no game or Wiremod assets. It requires no Expression 2 chip, Starfall processor, duplication file, prop pack, external service or map plugin.
 

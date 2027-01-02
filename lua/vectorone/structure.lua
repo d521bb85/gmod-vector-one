@@ -74,52 +74,45 @@ function C.seated()
         return b
     end
 end
--- The active image, bezel and pointing math all use these same local axes.
+-- One continuous face. The navigation canvas starts at the top left.
+-- The three camera tiles share its glass, pitch, pixel scale and arm.
 C.eye = vec(-6.3, 0, 60)
 C.look = Angle(8, 0, 0)
-C.w, C.h, C.units = 1008, 492, 0.0148
-local aim = Angle(C.look.p, 0, 0)
-aim:RotateAroundAxis(C.look:Up(), 10)
-local plane = aim:Right():AngleEx(-aim:Forward())
-local screenCenter = C.eye + C.look:Forward() * 22.8 + Y * 10.02 - C.look:Up() * 7.23
+C.w, C.h, C.units = 1008, 492, 0.0238
+local plane = C.look:Right():AngleEx(-C.look:Forward())
 local right, down, back = plane:Forward(), plane:Right(), -plane:Up()
-local halfW, halfH = C.w * C.units / 2, C.h * C.units / 2
+local screen = { plane = plane, w = C.w + 6 + 324, h = C.h, rim = 0.413 }
+C.screen = screen
+local halfW, halfH = screen.w * C.units / 2, screen.h * C.units / 2
+local panelCenter = C.eye + back * 30.4 + down * 12.84
 local function onPanel(x, y, z)
-    return screenCenter + right * x + down * y + back * z
+    return panelCenter + right * x + down * y + back * z
 end
-C.screen = { center = screenCenter, plane = plane, origin = onPanel(-halfW, -halfH, 0) }
--- Keep the complete bezel outboard of the curved window rim from the
--- pilot's eye. The face, backing and suspension use the same local axes.
-local monitorAim = Angle(C.look.p, 0, 0)
-monitorAim:RotateAroundAxis(C.look:Up(), -14)
-local monitorPlane = monitorAim:Right():AngleEx(-monitorAim:Forward())
-local monitorCenter = C.eye + C.look:Forward() * 23.9 - Y * 22.3 - C.look:Up() * 2.6
-local monitor = { w = 512, h = 780, units = 0.0145, plane = monitorPlane }
-C.monitor = monitor
-local halfMW, halfMH = monitor.w * monitor.units / 2, monitor.h * monitor.units / 2
-local function onMonitor(x, y, z)
-    return monitorCenter + monitorPlane:Forward() * x + monitorPlane:Right() * y - monitorPlane:Up() * z
+local panelOrigin = onPanel(-halfW, -halfH, 0)
+local wrist = onPanel(0, halfH - 1.6, 2.12)
+local panelReach = -back * 6.4 - down * 4.17
+local parkedPanel = vec(3.1, 0, -11.2)
+local floorPivot = vec(34, 0, 17.4)
+local linkLength = 16.8
+local function ease(t)
+    return t * t * (3 - 2 * t)
 end
--- Keep the physical frame, illuminated face, and ray projection in lockstep.
--- The fixed shoulder is a separate mesh. Only the wrist follows the screen.
-local panelReach = -C.look:Forward() * 5.6 - Y * 4.75 + C.look:Up() * 2.15
-local function pose(b, dt)
+function screen.pose(b, occupied, dt)
     local mode = b:GetNWString("v1_phase", "READY")
-    local occupied = C.seated() == b
     local near = occupied and (mode == "READY" or mode == "COUNT")
-    b.v1reach = math.Approach(b.v1reach or 0, near and 1 or 0, dt / 0.64)
-    local f = b.v1reach
-    local delta = panelReach * (f * f * (3 - 2 * f))
-    -- Park the cantilever below the window when the seat is empty.
-    b.v1park = math.Approach(b.v1park or (occupied and 0 or 1), occupied and 0 or 1, dt / 0.57)
-    local park = b.v1park
-    delta = delta + vec(5, 6.45, -17) * (park * park * (3 - 2 * park))
-    monitor.offset = vec(2.4, -2.6, -18.5) * (park * park * (3 - 2 * park))
-    monitor.center = monitorCenter + monitor.offset
-    monitor.origin = onMonitor(-halfMW, -halfMH, 0) + monitor.offset
-    C.screen.offset = delta
-    C.screen.center = screenCenter + delta
-    C.screen.origin = onPanel(-halfW, -halfH, 0) + delta
+    b.v1reach = math.Approach(b.v1reach or 0, near and 1 or 0, dt / 0.72)
+    b.v1park = math.Approach(b.v1park or (occupied and 0 or 1), occupied and 0 or 1, dt / 0.78)
+    local delta = LerpVector(ease(b.v1park), panelReach * ease(b.v1reach), parkedPanel)
+    screen.offset = delta
+    screen.center = panelCenter + delta
+    screen.origin = panelOrigin + delta
+    screen.wrist = wrist + delta
+
+    -- The two equal links meet on the forward side of the bisector.
+    -- The joint folds toward the hull, away from the pilot's knees.
+    local d = screen.wrist - floorPivot
+    local rise = math.sqrt(math.max(0, linkLength * linkLength - 0.25 * d:LengthSqr()))
+    screen.elbow = floorPivot + d * 0.5 + vec(d.z, 0, -d.x):GetNormalized() * rise
 end
 local panes = CreateMaterial("vone_lander_glass", "UnlitGeneric", {
     ["$basetexture"] = "vgui/white",
@@ -1217,7 +1210,7 @@ local function leg(b, parts, i, extension)
     pivot(anchor, 1.85, 3.07)
 end
 -- Continuous perimeter, from the glass to the rear cover. The first
--- contour is the exact rectangle addressed by each display.
+-- contour is the complete active area, including the camera column.
 local function console(emit, point, wHalf, hHalf)
     local ink = Color(13, 17, 21)
     local bezel = Color(37, 42, 46)
@@ -1260,62 +1253,58 @@ local function console(emit, point, wHalf, hHalf)
         end)
     end
 end
-local function shoulder(emit, az)
-    grid(
-        emit,
-        {
-            { -5.8, -1.34, lining },
-            { -5.15, -1.82, steel },
-            { -4.9, -2.16, graphite },
-            { 4.9, -2.16, graphite },
-            { 5.15, -1.82, steel },
-            { 5.8, -1.34, lining },
-        },
-        10,
-        function(row, u)
-            return skin(az + (u - 0.5) * 0.15, 51 + row[1], row[2]), row[3]
-        end
-    )
+-- The base clears the forward edge of the footrest. Its skirt seats on
+-- the floor at z=8.2 and the two forks straddle the central bearing.
+local function pedestal(emit)
+    local rows = {
+        { 4.54, 8.13, gasket },
+        { 4.54, 8.42, graphite },
+        { 4.26, 8.62, steel },
+        { 4.17, 8.76, lining },
+        { 3.04, 8.76, lining },
+        { 2.58, 9.17, graphite },
+        { 2.52, 9.61, gasket },
+        { 2.44, 9.86, steel },
+        { 2.21, 10.1, graphite },
+        { 1.66, 15.55, graphite },
+        { 1.63, 15.69, steel },
+        { 1.55, 15.88, gasket },
+        { 1.36, 16.96, lining },
+        { 0, 16.96, lining },
+    }
+    grid(emit, rows, 36, function(row, u)
+        local a = 2 * pi * u
+        return vec(floorPivot.x, 0, row[2]) + radial(a) * row[1], shade(row[3], 0.86 + 0.22 * cos(a + 0.9))
+    end)
+    for i = 1, 4 do
+        fastener(emit, vec(floorPivot.x, 0, 8.72) + radial(i * pi / 2 + pi / 4) * 3.57, Z, 0.42)
+    end
 end
-
--- The two links terminate in a yoke behind the outer edge of the display.
--- The starboard screen stays at a fixed viewing distance during flight.
-local function suspension(b, parts, display, side, wrist)
-    local az = math.rad(side * 53.5)
-    local mount = skin(az, 51, -3.15)
-    local hinge = side == 1 and vec(22.7, 24.7, 50.2) or vec(22.2, -25.5, 53.35)
-    local elbow = hinge + display.offset * 0.32
-    wrist = wrist + display.offset
-    local axisDown, axisBack = display.plane:Right(), -display.plane:Up()
-    local function bearing(p, axis, r, h)
-        local a = axis:Angle()
-        a.p = a.p + 90
-        component(b, parts.pin, p, a, vec(r, r, h))
+local function suspension(b, parts)
+    local elbow, endPoint = screen.elbow, screen.wrist
+    local axis = Angle(90, 90, 0)
+    local function bearing(p, radius, width)
+        component(b, parts.pin, p, axis, vec(radius, radius, width))
     end
-    local slope = (Z - radial(az) * slopeRatio):GetNormalized()
+    component(b, parts.pedestal, vector_origin, angle_zero)
+    bearing(floorPivot, 1.68, 3.68)
+    bearing(elbow, 1.42, 3.58)
+    bearing(endPoint, 1.18, 3.64)
     for _, sign in ipairs({ -1, 1 }) do
-        local socket = mount + slope * (sign * 3.4)
-        local joint = elbow + Z * (sign * 1.65)
-        local stud = wrist + axisDown * (sign * -1.94)
-        rod(b, parts.rail, socket, joint, 0.65, 0.79)
-        rod(b, parts.rail, joint, stud, 0.52, 0.65)
-        rod(b, parts.socket, stud, stud - axisBack * 0.82, 0.86)
-        bearing(socket, radial(az), 0.96, 1.45)
+        local outer, inner = Y * (sign * 2.48), Y * (sign * 1.02)
+        rod(b, parts.rail, floorPivot + outer, elbow + outer, 0.67, 1.22)
+        rod(b, parts.rail, elbow + inner, endPoint + inner, 0.72, 1.1)
+        local ear = endPoint + outer
+        rod(b, parts.socket, ear - back * 1.47, ear, 1.08)
     end
-    rod(b, parts.link, mount - slope * 3.55, mount + slope * 3.55, 0.94)
-    bearing(elbow, Z, 1.04, 2.51)
-    bearing(wrist, axisDown, 0.79, 2.66)
 end
 
 local function interior(b, parts)
     local function block(p, half, color, a)
         render.DrawBox(b:LocalToWorld(p), b:LocalToWorldAngles(a or angle_zero), -half, half, color)
     end
-    component(b, parts.shoulder, vector_origin, angle_zero)
-    component(b, parts.console, C.screen.offset, angle_zero)
-    component(b, parts.monitor, monitor.offset, angle_zero)
-    suspension(b, parts, C.screen, 1, onPanel(-halfW + 1, 0, 1.31))
-    suspension(b, parts, monitor, -1, onMonitor(halfMW - 1, 0, 1.31))
+    component(b, parts.console, screen.offset, angle_zero)
+    suspension(b, parts)
     render.SetColorMaterial()
     block(vec(-8, 0, 14.25), vec(8.8, 8, 6.5), graphite)
     for _, sign in ipairs({ -1, 1 }) do
@@ -1354,13 +1343,7 @@ local function paint(b)
         parts.console = bake(function(emit)
             console(emit, onPanel, halfW, halfH)
         end)
-        parts.monitor = bake(function(emit)
-            console(emit, onMonitor, halfMW, halfMH)
-        end)
-        parts.shoulder = bake(function(emit)
-            shoulder(emit, math.rad(53.5))
-            shoulder(emit, math.rad(-53.5))
-        end)
+        parts.pedestal = bake(pedestal)
         seatMesh = bake(chair)
         cabinTrim = bake(furniture)
         doorPanel = bake(door)
@@ -1382,7 +1365,7 @@ local function paint(b)
         return
     end
     hatch(b, dt)
-    pose(b, dt)
+    screen.pose(b, C.seated() == b, dt)
     render.SetMaterial(paintMat)
     component(b, shell, vector_origin, angle_zero)
     local yaw, lift = hatchMotion(b.v1open)

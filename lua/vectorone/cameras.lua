@@ -1,4 +1,4 @@
--- Body-fixed optics for the starboard display. Only the local pilot pays
+-- Body-fixed optics for the console camera strip. Only the local pilot pays
 -- for these views. Each texture holds the last complete frame of one lens.
 local C = VectorOneView
 if not CLIENT or not C then
@@ -67,7 +67,7 @@ end
 -- vehicle can sample more slowly. Never show a frame from another vehicle.
 local owner, lastFrame, nextAt, index = nil, -1, 0, 1
 hook.Add("RenderScene", "VOne.Optics", function()
-    if C.feed or C.mapping or not C.monitor then
+    if C.feed or C.mapping or not C.screen then
         return
     end
     local b = C.seated()
@@ -93,25 +93,30 @@ hook.Add("RenderScene", "VOne.Optics", function()
 end)
 
 local white = Color(239, 247, 252)
-function C.drawMonitor(font)
-    local display = C.monitor
-    local gap = (display.h - #feeds * h) / (#feeds - 1)
-    surface.SetDrawColor(5, 10, 15, 255)
-    surface.DrawRect(0, 0, display.w, display.h)
+-- The textures keep their native 2:1 aspect in the right column.
+function C.drawFeeds(font)
+    local x = C.w + 6
+    local width = C.screen.w - x
+    local height = width * h / w
+    local gap = (C.h - #feeds * height) / (#feeds - 1)
+    surface.SetDrawColor(11, 19, 26, 255)
+    surface.DrawRect(C.w, 0, C.screen.w - C.w, C.h)
+    surface.SetDrawColor(42, 61, 74, 255)
+    surface.DrawRect(C.w + 2, 0, 2, C.h)
+    surface.SetFont(font)
     for i, f in ipairs(feeds) do
-        local y = (i - 1) * (h + gap)
+        local y = (i - 1) * (height + gap)
         local ready = owner == C.body and f.ready
         if ready then
             surface.SetDrawColor(255, 255, 255, 255)
             surface.SetMaterial(f.mat)
-            surface.DrawTexturedRect(0, y, w, h)
+            surface.DrawTexturedRect(x, y, width, height)
         end
-        surface.SetFont(font)
-        local width = surface.GetTextSize(f.name)
+        local label = surface.GetTextSize(f.name)
         surface.SetDrawColor(4, 9, 15, 196)
-        surface.DrawRect(12, y + 12, width + 34, 40)
+        surface.DrawRect(x + 8, y + 8, label + 24, 28)
         surface.SetDrawColor(ready and 111 or 89, ready and 208 or 105, ready and 255 or 120, 255)
-        surface.DrawRect(21, y + 22, 4, 20)
-        draw.SimpleText(f.name, font, 34, y + 32, white, 0, 1)
+        surface.DrawRect(x + 14, y + 15, 3, 14)
+        draw.SimpleText(f.name, font, x + 23, y + 22, white, 0, 1)
     end
 end

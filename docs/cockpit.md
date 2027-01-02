@@ -2,26 +2,32 @@
 
 [Pilot guide](pilot.md) · [System architecture](design.md) · [Flight guidance](guidance.md) · [Validation](testing.md)
 
-The left display answers a different question in each phase. Where can I land? Is the ship ready? Is it following the plan? How close is it to the site? The windscreen keeps speed and attitude in view through these changes. The right display shows the world from three fixed points on the hull.
+The left side of the central console answers a different question in each phase. Where can I land? Is the ship ready? Is it following the plan? How close is it to the site? The windscreen keeps speed and attitude in view through these changes. The right column shows the world from three fixed points on the hull.
 
 ## Cabin geometry
 
 [structure.lua](../lua/vectorone/structure.lua) builds the shell, window, seat, rails and instrument housings in body coordinates. It caches the meshes and transforms moving assemblies at draw time. The Nova seat sets the player pose with a 7.5° recline. The modeled cushion and backrest fit that pose. Player models with different proportions can intersect the trim.
 
-The pilot camera sits at `(−6.3, 0, 60)` SU, looking 8° down. A 9 SU near clip keeps the camera clear of the head. The field of view starts at 84° in Source's 4:3 convention and expands at extreme aspect ratios. The pilot can look around independently of the flight computer.
+The pilot camera sits at `(−6.3, 0, 60)` SU, looking 8° down. A 9 SU near clip keeps the camera clear of the head. The field of view starts at 84° in Source's 4:3 convention and expands on narrow viewports. The pilot can look around independently of the flight computer.
 
-| Display | Drawing surface | Scale | Mount |
-| --- | --- | --- | --- |
-| Navigation | 1008 × 492 | 0.0148 SU/px | On a low two-link arm on the left wall, angled inward by 10°. |
-| Cameras | 512 × 780 | 0.0145 SU/px | On the right pillar, angled inward by 14°. The housing sits outside the window outline from the pilot's eye. |
+A single 1338 × 492 surface sits on the cockpit centerline at 0.0238 SU per pixel. The navigation area occupies the left 1008 pixels. A six-pixel divider separates it from three 324 × 162 camera images with three-pixel gaps. Both regions share one frame and one 3D2D transform. Only the navigation area accepts input.
 
-The frame, illuminated face and pointer projection use the same local axes. With a pilot aboard, the navigation arm brings the panel closer in `READY` and `COUNT`. The 0.64 s motion eases at both ends. In flight the arm retracts to open the view. Both mounts park over 0.57 s when the seat is empty.
+The base bolts to the floor beyond the footrest. Two 16.8 SU links join the base pivot to the back of the display. Their elbow lies on the perpendicular bisector of the line between the pivots. Selecting the forward solution folds the arm toward the hull, clear of the pilot's legs.
+
+| State | Depth along sight line | Center below sight line | Window height covered at center |
+| --- | ---: | ---: | ---: |
+| Planning, countdown and report | 24 SU | 8.67 SU | 33.6% |
+| Liftoff through settling | 30.4 SU | 12.84 SU | 22.0% |
+
+The console eases between positions over 0.72 s. With the seat empty, the arm parks the display below the sight line over 0.78 s. The illuminated face, frame and input projection move together.
+
+![Central console in planning position with the terrain chart on the left and live cameras on the right](images/navigation.png)
 
 The hatch moves outward by 4.1 SU to clear the seal, then slides around the shell through 54° on two rails. Four telescoping links connect the rigid panel to the rails. Full travel takes 0.74 s. Reversing the motion retraces the same path. Each leg follows the deployment fraction, with linked struts and a rotating foot. A fitted contact plate supplies its physical position.
 
 ## From the mouse to world coordinates
 
-[cockpit.lua](../lua/vectorone/cockpit.lua) projects all four corners of the navigation face into the viewport. An invalid projection disables input. At a horizontal fraction `t` across the projected panel, the top and bottom edges give the vertical fraction. The horizontal fraction needs a perspective correction because the panel is angled.
+[cockpit.lua](../lua/vectorone/cockpit.lua) projects all four corners of the navigation face into the viewport. An invalid projection disables input. At a horizontal fraction `t` across the projected panel, the top and bottom edges give the vertical fraction. The horizontal calculation accounts for the projected depth of each edge. At the centered pilot position both depths are equal, so `u = t`.
 
 ```text
 u = t × leftDepth / ((1 − t) × rightDepth + t × leftDepth)
@@ -98,8 +104,6 @@ The client rejects stale samples and smooths changes in event placement separate
 
 ### Landing record
 
-![Landing report and camera display from the pilot seat](images/landing-report.png)
-
 The report contains ten space-separated fields. The trip number and outcome precede eight values in display order.
 
 | Value | Unit | Meaning |
@@ -117,7 +121,7 @@ The report contains ten space-separated fields. The trip number and outcome prec
 
 ## Windscreen projection
 
-The combiner shows altitude above ground, ground speed, vertical speed, compass heading, pitch and roll. The target has a separate line-of-sight test. With an active destination in flight, the ray from the pilot eye must point forward, cross the curved glass and project into the viewport. Both display housings can occlude it. A visibility trace ends 1 SU above the site to avoid hitting the landing surface itself. Failed tests hide both the marker and its range. They reappear when the ray clears.
+The combiner shows altitude above ground, ground speed, vertical speed, compass heading, pitch and roll. The target has a separate line-of-sight test. With an active destination in flight, the ray from the pilot eye must point forward, cross the curved glass and project into the viewport. The occlusion check covers the entire console, including the camera column and bezel. A visibility trace ends 1 SU above the site to avoid hitting the landing surface itself. Failed tests hide both the marker and its range. They reappear when the ray clears.
 
 ## Exterior cameras and engine effects
 

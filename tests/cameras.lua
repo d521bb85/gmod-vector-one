@@ -3,7 +3,9 @@ local function noop() end
 local function run(fps, phase, limit)
     local seat, scene, target, failed, menu
     local owner = {
-        monitor = { w = 512, h = 780 },
+        w = 1008,
+        h = 492,
+        screen = { w = 1338 },
         seated = function()
             return seat
         end,
@@ -95,7 +97,7 @@ local function run(fps, phase, limit)
                 return 100
             end,
             DrawTexturedRect = function(x, y, w, h)
-                assert(x == 0 and w == 512 and h == 256)
+                assert(x == 1014 and w == 324 and h == 162 and x + w == owner.screen.w and y + h <= owner.h)
                 projected[#projected + 1] = y
             end,
         },
@@ -105,7 +107,7 @@ local function run(fps, phase, limit)
         end,
     }, { __index = _G })
     setfenv(assert(loadfile("lua/vectorone/cameras.lua")), env)()
-    local display = owner.drawMonitor
+    local display = owner.drawFeeds
     local function tick()
         local before = draws
         now = now + 1
@@ -131,7 +133,7 @@ local function run(fps, phase, limit)
     assert(positions.ENGINES.origin[3] < 200 and positions.ENGINES.angles[1] > 40)
     assert(positions.STARBOARD.angles[2] == -75)
     display()
-    assert(table.concat(projected, ",") == "0,262,524")
+    assert(table.concat(projected, ",") == "0,165,330")
     seat = nil
     local total = draws
     for _ = 1, fps do

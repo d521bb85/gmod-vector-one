@@ -8,7 +8,7 @@ Use an open field or a broad roof for a first flight. Leave room both overhead a
 
 Use `!v1` in chat or `vone_spawn` in the console. The search starts in front of you, near your floor. One capsule is available at a time. Summoning another replaces the parked or faulted vehicle when the spawn search succeeds. The command is unavailable while you are seated or the vehicle is in flight.
 
-Approach the side hatch and face the cabin. Press **E** to board. The pilot looks forward through the windscreen. The hatch closes and the instruments move into position.
+Approach the side hatch and face the cabin. Press **E** to board. The pilot looks forward through the windscreen. The hatch closes and a single wide display rises toward you. Use the controls on the left. The right column shows three live cameras.
 
 ![Boarding hatch with its rails and the pilot seat](images/hatch.jpg)
 
@@ -38,7 +38,7 @@ The computer checks the site again at launch. If the accepted point moves, inspe
 
 ## Read the flight
 
-The capsule lifts vertically while turning and retracting its gear. The profile on the left shows the planned path and the actual vehicle. **Coast** and **Flip** describe a ballistic arc. **Cruise** and **Turn** describe a powered crossing. The spacing of events on the timeline reflects their duration. The clock counts from liftoff.
+The capsule lifts vertically while turning and retracting its gear. The display lowers and moves away to clear more of the windscreen. The profile on the left shows the planned path and the actual vehicle. **Coast** and **Flip** describe a ballistic arc. **Cruise** and **Turn** describe a powered crossing. The spacing of events on the timeline reflects their duration. The clock counts from liftoff.
 
 | Instrument | What it tells you |
 | --- | --- |
@@ -50,7 +50,7 @@ The capsule lifts vertically while turning and retracting its gear. The profile 
 | **ENGINES** | Ground and exhaust past the main nozzles. The plume responds to thrust. |
 | **STARBOARD** | The right side of the capsule, the horizon and the landing leg. |
 
-On approach, the left screen changes to **Alignment**. The center is the target and the moving arrow is the capsule. The blue line shows horizontal motion relative to the cabin. **Offset** is horizontal distance to the target, **Sink Rate** is downward speed and **Drift** is horizontal speed. **Down 4 / 4** requires all four contact plates and full visual deployment.
+On approach, the left side of the console changes to **Alignment**. The center is the target and the moving arrow is the capsule. The blue line shows horizontal motion relative to the cabin. **Offset** is horizontal distance to the target, **Sink Rate** is downward speed and **Drift** is horizontal speed. **Down 4 / 4** requires all four contact plates and full visual deployment.
 
 ## Respond to a message
 
@@ -74,4 +74,4 @@ On approach, the left screen changes to **Alignment**. The center is the target 
 
 The result is **Flight complete**, **Adjusted landing site** or **Returned to launch**. Flight time ends at the contact that led to a stable landing. Ground track accumulates horizontal travel. Apex rise is relative to launch elevation. Top speed includes vertical motion. Max tilt is the largest angle from upright. Max cross track measures sideways error during route tracking. Touchdown V/S is the magnitude of vertical speed at contact. Final offset measures horizontal error from the accepted site, including any diversion.
 
-**Next Flight** closes the report and opens the chart at your new location. There is no refueling step.
+The console rises toward you when the report appears. **Next Flight** closes the report and opens the chart at your new location. There is no refueling step.
